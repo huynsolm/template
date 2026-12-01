@@ -16,6 +16,7 @@ from common import CONFIG, MAX_ATTEMPTS, OUTCOMES, RETRYABLE, RUNS, attempt_dir,
 from blind_sheet import CRITERIA, USABILITY
 
 NO_DATA = '—'
+VERDICTS = {'claim', 'not_claim'}
 
 
 def claim_counts(path: Path, record):
@@ -23,33 +24,37 @@ def claim_counts(path: Path, record):
         return None
     kind = 'fixed' if record['check'].get('fixed') else 'raw'
     report = read_json(path / 'check' / kind / 'check-report.json')
-    verdicts = {}
+    verdicts, invalid = {}, 0
     if (path / 'claim-verdicts.json').is_file():
-        verdicts = {v['index']: v['verdict'] for v in read_json(path / 'claim-verdicts.json')['verdicts']}
+        for v in read_json(path / 'claim-verdicts.json')['verdicts']:
+            if v.get('verdict') in VERDICTS and isinstance(v.get('index'), int):
+                verdicts[v['index']] = v['verdict']
+            else:
+                invalid += 1  # typo such as "not-claim": counted as pending and reported
     counts = Counter(verdicts.get(i, 'pending') for i in range(len(report['claim_candidates'])))
     return {'total': len(report['claim_candidates']), 'claim': counts['claim'], 'not_claim': counts['not_claim'],
-            'pending': counts['pending']}
+            'pending': counts['pending'], 'invalid': invalid}
 
 
 def slot_rows(config, config_sha, runs: Path, round_no: int):
     rows, warnings = [], []
     by_slot = defaultdict(list)
-    for run_dir, card in iter_runs(runs):
-        if card['pilot_id'] != config['pilot_id']:
-            continue
-        if card['config_sha256'] != config_sha and not config.get('_sha_warned'):
+    for run_dir, card in iter_runs(runs, config['pilot_id']):
+        if card['config_sha256'] != config_sha and not warnings:
             warnings.append('설정 파일이 실행 기록 이후 바뀌었습니다(config_sha256 불일치). 모델 고정이 유지됐는지 확인하세요.')
-            config['_sha_warned'] = True
         by_slot[(card['service'], card['package'], card['rep'])].append((run_dir, card))
     for package in config['packages']:
         for service in config['services']:
             for rep in range(1, config['repetitions'] + 1):
                 runs_here = sorted(by_slot.get((service, package, rep), []), key=lambda x: x[1]['created_at'])
                 row = {'service': service, 'package': package, 'rep': rep, 'run_id': None, 'attempts': 0,
-                       'outcome': 'pending', 'changes': None, 'raw': None, 'fixed': None, 'claims': None, 'integrity': []}
+                       'outcome': 'pending', 'changes': None, 'raw': None, 'fixed': None, 'claims': None, 'integrity': [],
+                       'service_failures': Counter()}
                 final = next(((d, c) for d, c in runs_here if c['rounds']['1']['outcome'] not in RETRYABLE), None)
                 if round_no == 1:
                     row['attempts'] = len(runs_here)
+                    row['service_failures'].update(c['rounds']['1']['outcome'] for _, c in runs_here
+                                                   if c['rounds']['1']['outcome'] in RETRYABLE)
                     if not final and len(runs_here) >= MAX_ATTEMPTS:
                         row['outcome'] = 'stopped'
                 if final:
@@ -60,6 +65,7 @@ def slot_rows(config, config_sha, runs: Path, round_no: int):
                         record = data['attempts'][-1]
                         if round_no == 2:
                             row['attempts'] = len(data['attempts'])
+                            row['service_failures'].update(a['outcome'] for a in data['attempts'] if a['outcome'] in RETRYABLE)
                             if data['outcome'] in RETRYABLE and len(data['attempts']) >= MAX_ATTEMPTS:
                                 row['outcome'] = 'stopped'
                         if row['outcome'] != 'stopped':
@@ -80,11 +86,15 @@ def design_scores(rating_files, key_files, round_no):
             for code, info in key['codes'].items():
                 keys[(key['sheet_id'], code)] = info
     per_service = defaultdict(lambda: {'scores': defaultdict(list), 'ranks': [], 'usability': Counter(), 'n': 0})
-    raters, incomplete = set(), 0
+    raters, incomplete, latest = set(), 0, {}
     for rating_file in rating_files:
         data = read_json(rating_file)
         if data['round'] != round_no:
             continue
+        key = (data['sheet_id'], data['rater'])
+        if key not in latest or data.get('submitted_at', '') > latest[key].get('submitted_at', ''):
+            latest[key] = data  # the same rater saving twice counts once (latest file)
+    for data in latest.values():
         raters.add(data['rater'])
         incomplete += 0 if data.get('complete') else 1
         for item in data['ratings']:
@@ -128,7 +138,7 @@ def build_report(config_path: Path = CONFIG, runs: Path = RUNS, rating_files=(),
     lines += [f'- 지시문: {config["prompt_version"]}', f'- 패키지: {", ".join(config["packages"])}, 반복 {config["repetitions"]}회',
               f'- 평가자: {config["evaluators"]}']
     conditions = set()
-    for _, card in iter_runs(runs):
+    for _, card in iter_runs(runs, config['pilot_id']):
         for data in card['rounds'].values():
             for record in data['attempts']:
                 rc = (record.get('check') or {}).get('render_conditions')
@@ -143,6 +153,15 @@ def build_report(config_path: Path = CONFIG, runs: Path = RUNS, rating_files=(),
     for round_no in config['rounds']:
         rows, warnings = slot_rows(config, config_sha, runs, round_no)
         lines += ['', f'## {round_no}라운드' + (' — 첫 출력' if round_no == 1 else ' — 같은 규칙의 피드백 1회 후'), '']
+        pending = sum(r['claims']['pending'] for r in rows if r['claims'])
+        invalid = sum(r['claims']['invalid'] for r in rows if r['claims'])
+        broken = [r['run_id'] for r in rows if r['integrity']]
+        if pending:
+            warnings.append(f'표현 검토 후보 {pending}건이 판정 대기입니다. 판정 전에는 이 라운드의 표현 관련 결론을 내리지 마세요.')
+        if invalid:
+            warnings.append(f'claim-verdicts.json에 알 수 없는 판정값 {invalid}건이 있습니다(claim / not_claim만 인정, 대기로 셈).')
+        if broken:
+            warnings.append(f'무결성 문제로 검사·평가에서 빠진 실행: {", ".join(broken)}')
         lines += [f'> {w}' for w in warnings]
         lines += ['### 실행 결과', '', '| 서비스 | 상품 | 반복 | run_id | 시도 | 결과 | 경로 수정 | raw 오류 | 수정본 오류 | 표현 검토 후보(주장/아님/대기) | 무결성 |',
                   '|---|---|---|---|---|---|---|---|---|---|---|']
@@ -152,7 +171,9 @@ def build_report(config_path: Path = CONFIG, runs: Path = RUNS, rating_files=(),
             lines.append(f'| {r["service"]} | {r["package"]} | {r["rep"]} | {r["run_id"] or NO_DATA} | {r["attempts"]} | '
                          f'{label[r["outcome"]]} | {NO_DATA if r["changes"] is None else r["changes"]} | {fmt_check(r["raw"])} | '
                          f'{fmt_check(r["fixed"])} | {claim_text} | {integrity_text(r)} |')
-        lines += ['', '### 서비스별 기술 검사', '', '| 서비스 | 정상 출력 | 실패·중단 | 수정본 오류 0건 | 수정본 오류 합계(코드별) | 경로 수정 합계 |', '|---|---|---|---|---|---|']
+        lines += ['', '### 서비스별 기술 검사', '',
+                  '| 서비스 | 정상 출력 | 최종 실패·중단 | 서비스 측 실패(재시도 포함 전체 시도) | 무결성 문제 | 수정본 오류 0건 | 수정본 오류 합계(코드별) | 경로 수정 합계 |',
+                  '|---|---|---|---|---|---|---|---|']
         for service in config['services']:
             mine = [r for r in rows if r['service'] == service]
             ok = sum(r['outcome'] == 'ok' for r in mine)
@@ -162,8 +183,12 @@ def build_report(config_path: Path = CONFIG, runs: Path = RUNS, rating_files=(),
             for r in mine:
                 if r['fixed']:
                     codes.update(r['fixed']['errors_by_code'])
+            service_failures = Counter()
+            for r in mine:
+                service_failures.update(r['service_failures'])
             lines.append(f'| {service} | {ok}/{len(mine)} | {", ".join(f"{k} {v}" for k, v in failed.items()) or "없음"} | '
-                         f'{clean}/{len(mine)} | {", ".join(f"{k} {v}" for k, v in sorted(codes.items())) or "없음"} | '
+                         f'{", ".join(f"{label[k]} {v}" for k, v in sorted(service_failures.items())) or "없음"} | '
+                         f'{sum(1 for r in mine if r["integrity"])} | {clean}/{len(mine)} | {", ".join(f"{k} {v}" for k, v in sorted(codes.items())) or "없음"} | '
                          f'{sum(r["changes"] or 0 for r in mine)} |')
 
         per_service, raters, incomplete = design_scores(rating_files, key_files, round_no)

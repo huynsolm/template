@@ -38,6 +38,9 @@ def collect(round_no: int, runs: Path, config):
             continue
         path = attempt_dir(run_dir, card, round_no)
         check = data['attempts'][-1].get('check') or {}
+        if check.get('integrity'):
+            print(f'제외(무결성 문제): {card["run_id"]} {round_no}라운드 — ' + ' '.join(check['integrity']))
+            continue
         for kind in ('fixed', 'raw'):  # rate the fixed page; fall back to raw when page.html could not be rendered
             jpg = path / 'check' / kind / 'page.jpg'
             if check.get(kind) and jpg.is_file():
@@ -90,6 +93,8 @@ document.getElementById('save').onclick=()=>{
     const rank=val(`${it.code}-rank`),use=val(`${it.code}-use`);if(!rank||!use)missing.push(it.code);
     return {code:it.code,package:it.package,scores,rank:rank?Number(rank):null,usability:use||null,comment:val(`${it.code}-comment`)}});
   if(!rater){document.getElementById('msg').textContent='평가자 이름을 적으세요.';return}
+  const dup=[];for(const pkg of SHEET.packages){const r=ratings.filter(x=>x.package===pkg&&x.rank!==null).map(x=>x.rank);if(new Set(r).size!==r.length)dup.push(pkg)}
+  if(dup.length){document.getElementById('msg').textContent='같은 상품 안에서 순위가 겹칩니다: '+dup.join(', ')+' — 순위를 서로 다르게 고르세요.';return}
   const blob=new Blob([JSON.stringify({sheet_id:SHEET.sheet_id,round:SHEET.round,rater,submitted_at:new Date().toISOString(),complete:missing.length===0,order_shown:order,ratings},null,2)],{type:'application/json'});
   const a=document.createElement('a');a.href=URL.createObjectURL(blob);a.download='ratings-'+SHEET.sheet_id+'-'+rater+'.json';a.click();
   document.getElementById('msg').textContent=missing.length?'빈 칸이 있는 결과: '+[...new Set(missing)].join(', ')+' (미완성으로 저장됨)':'저장했습니다.';
@@ -113,8 +118,9 @@ def make_sheet(round_no: int, out: Path, runs: Path = RUNS, config_path: Path = 
         while code is None or code in used:
             code = 'D' + ''.join(secrets.choice('ABCDEFGHJKMNPQRSTUVWXYZ23456789') for _ in range(4))
         used.add(code)
-        shutil.copy2(item['jpg'], out / 'images' / f'{code}.jpg')
-        shutil.copy2(item['mobile'], out / 'images' / f'{code}-m.jpg')
+        # copyfile, not copy2: file times would hint at the rendering order.
+        shutil.copyfile(item['jpg'], out / 'images' / f'{code}.jpg')
+        shutil.copyfile(item['mobile'], out / 'images' / f'{code}-m.jpg')
         sheet_items.append({'code': code, 'package': item['package'], 'full': f'images/{code}.jpg', 'mobile': f'images/{code}-m.jpg'})
         key[code] = {k: item[k] for k in ('run_id', 'package', 'service', 'rendered_from')}
     sheet = {'sheet_id': sheet_id, 'round': round_no, 'packages': sorted({i['package'] for i in sheet_items}),

@@ -1,7 +1,7 @@
 {
-  "package": "ventilation-box-v1",
+  "package": "ventilation-box-v2",
   "pkg_id": "ventilation-box",
-  "version": 1,
+  "version": 2,
   "prompt_version": "portable-v1.0",
   "instructions_sha256": "f3165fdc16e0b3c63d99d689174b695346816829a28d016ac1635519d3e45497",
   "references_sha256": {
@@ -17,9 +17,9 @@
     "rich-feature.png",
     "rich-diagram.png"
   ],
-  "created_at": "2026-12-01T22:00:46+09:00",
+  "created_at": "2026-12-02T00:38:00+09:00",
   "files": {
-    "PROMPT.md": "b412d3374cdaa8b1a1de61603f3ebd63e5e422b37e53be16991a5558f7bcbdf8",
+    "PROMPT.md": "29f623a36d38fe080ae574966a3bd73b6d6f8fdee76ee6f6d256c12688f95c07",
     "images/rich-detail.png": "bf025c4197a787f240af9b885aaf42bc3e9b25d7183dbff57fef7297a9ac2696",
     "images/rich-diagram.png": "b6a6a0deb899d25415cbc8adae27d9f94922184d696894e10fa394d640e10837",
     "images/rich-feature.png": "be60d6f5b95b5fb96ba218a4dbb2bba48f3e8ae33eef7ec32ed4092283d52ac7",

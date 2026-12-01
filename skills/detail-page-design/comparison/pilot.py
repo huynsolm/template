@@ -25,7 +25,7 @@ def lock(config_path: Path = CONFIG):
 def slot_status(config_path: Path = CONFIG, runs: Path = RUNS):
     config, _ = load_config(config_path)
     rows = []
-    all_runs = list(iter_runs(runs))
+    all_runs = list(iter_runs(runs, config['pilot_id']))
     for package in config['packages']:
         for service in config['services']:
             for rep in range(1, config['repetitions'] + 1):
@@ -35,7 +35,9 @@ def slot_status(config_path: Path = CONFIG, runs: Path = RUNS):
                 if final:
                     row.update(round1=final['rounds']['1']['outcome'], run_id=final['run_id'])
                     if '2' in final['rounds']:
-                        row['round2'] = final['rounds']['2']['outcome']
+                        round2 = final['rounds']['2']
+                        stopped = round2['outcome'] in RETRYABLE and len(round2['attempts']) >= MAX_ATTEMPTS
+                        row['round2'] = 'stopped' if stopped else round2['outcome']
                 elif len(mine) >= MAX_ATTEMPTS:
                     row['round1'] = 'stopped'
                 rows.append(row)

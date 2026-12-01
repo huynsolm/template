@@ -29,9 +29,12 @@ def build_feedback(run_dir: Path):
     if record['outcome'] in RETRYABLE:
         raise SystemExit('1라운드가 서비스 측 실패로 끝난 실행에는 피드백을 만들지 않습니다.')
     lines = []
+    if '2' in card['rounds']:
+        raise SystemExit('이미 2라운드를 제출한 실행입니다. 보낸 feedback.md를 바꾸지 않습니다.')
     if record['outcome'] in OUTCOME_LINES:
+        # Plan §4: no HTML, cut off or refused get their fixed line only.
         lines.append(OUTCOME_LINES[record['outcome']])
-    if record['raw_sha256']:
+    elif record['raw_sha256']:
         check = record.get('check')
         if not check:
             raise SystemExit('먼저 check_run.py로 검사하세요.')

@@ -5,8 +5,9 @@
 
 Each attempt gets check/raw/ and check/fixed/ (page.jpg, page-mobile.jpg, check-report.json),
 rendered from copies in render/raw/ and render/fixed/ with the package images, under the fixed
-render conditions recorded in the report. A page.html that differs from what the allowed fixes give
-is "manual edit not recorded": it is reported and not rendered.
+render conditions recorded in the report. If anything does not match what was recorded (the package,
+response.md, page.raw.html, or a page.html that differs from what the allowed fixes give), the problems
+are reported and nothing of that attempt is rendered, so it cannot reach the blind rating sheet.
 """
 import argparse
 import shutil
@@ -28,12 +29,30 @@ def summary(report):
     }
 
 
-def integrity(attempt_path: Path, record, image_names):
+def package_problems(pkg: Path, card):
+    """The package must be the one the run was made with, unchanged."""
     problems = []
-    if sha_file(attempt_path / 'response.md') != record['response_sha256']:
+    if sha_file(pkg / 'MANIFEST.json') != card['package_manifest_sha256']:
+        problems.append('패키지 MANIFEST.json이 실행 이후 바뀌었습니다.')
+    manifest = read_json(pkg / 'MANIFEST.json')
+    for rel, digest in manifest['files'].items():
+        if not (pkg / rel).is_file() or sha_file(pkg / rel) != digest:
+            problems.append(f'패키지 파일이 MANIFEST와 다릅니다: {rel}')
+    return problems
+
+
+def integrity(attempt_path: Path, record, image_names):
+    """Problems with the stored answer: any one of them means nothing of this attempt is rendered."""
+    problems = []
+    response = attempt_path / 'response.md'
+    if not response.is_file():
+        return ['response.md가 없습니다.']
+    if sha_file(response) != record['response_sha256']:
         problems.append('response.md가 제출 후 바뀌었습니다.')
     raw_path, page_path = attempt_path / 'page.raw.html', attempt_path / 'page.html'
     if record['raw_sha256']:
+        if not raw_path.is_file():
+            return problems + ['page.raw.html이 없습니다.']
         raw = raw_path.read_text(encoding='utf-8')
         if sha_text(raw) != record['raw_sha256']:
             problems.append('page.raw.html이 제출 후 바뀌었습니다.')
@@ -46,9 +65,9 @@ def integrity(attempt_path: Path, record, image_names):
 def render_copy(html_file: Path, pkg: Path, stage: Path, out: Path):
     shutil.rmtree(stage, ignore_errors=True)
     stage.mkdir(parents=True)
-    shutil.copy2(html_file, stage / 'page.html')
+    shutil.copyfile(html_file, stage / 'page.html')
     for image in (pkg / 'images').iterdir():
-        shutil.copy2(image, stage / image.name)
+        shutil.copyfile(image, stage / image.name)
     shutil.rmtree(out, ignore_errors=True)
     return render.run(stage / 'page.html', pkg / 'input.json', out, images_dir=pkg / 'images')
 
@@ -58,14 +77,15 @@ def check_attempt(run_dir: Path, card, record, packages: Path, force=False):
     if record.get('check') and not force:
         return False
     pkg = package_dir(card['package'], packages)
-    problems = integrity(path, record, package_images(pkg))
+    problems = package_problems(pkg, card) + integrity(path, record, package_images(pkg))
     result = {'integrity': problems, 'raw': None, 'fixed': None}
-    if record['raw_sha256']:
+    if problems:
+        shutil.rmtree(path / 'check', ignore_errors=True)
+    if record['raw_sha256'] and not problems:
         raw_report = render_copy(path / 'page.raw.html', pkg, path / 'render' / 'raw', path / 'check' / 'raw')
         result['raw'] = summary(raw_report)
         result['render_conditions'] = raw_report['info']['render_conditions']
-        if not problems:
-            result['fixed'] = summary(render_copy(path / 'page.html', pkg, path / 'render' / 'fixed', path / 'check' / 'fixed'))
+        result['fixed'] = summary(render_copy(path / 'page.html', pkg, path / 'render' / 'fixed', path / 'check' / 'fixed'))
     record['check'] = result
     return True
 

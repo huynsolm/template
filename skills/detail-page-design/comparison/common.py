@@ -68,54 +68,93 @@ def new_run_id(existing) -> str:
 
 # --- HTML extraction ------------------------------------------------------------------------------
 
-FENCE = re.compile(r'```[ \t]*(html|HTML)?[ \t]*\n(.*?)(```|\Z)', re.S)
+OPEN_FENCE = re.compile(r'^[ \t]*(`{3,}|~{3,})[ \t]*([\w+-]*)[^\n]*$')
+HTML_START = re.compile(r'\s*<(!doctype|html|head|body|style|section|div|main|header)', re.I)
+
+
+def code_blocks(text: str):
+    """Fenced code blocks in order: (language, body, closed). Line based, so CRLF and fences of any
+    language pair up correctly (a closing fence is never taken for the next opening one)."""
+    lines = text.replace('\r\n', '\n').replace('\r', '\n').split('\n')
+    blocks, i = [], 0
+    while i < len(lines):
+        opened = OPEN_FENCE.match(lines[i])
+        if not opened:
+            i += 1
+            continue
+        fence, lang = opened.group(1), opened.group(2).lower()
+        body, i, closed = [], i + 1, False
+        while i < len(lines):
+            if re.match(rf'^[ \t]*{re.escape(fence[0])}{{{len(fence)},}}[ \t]*$', lines[i]):
+                closed = True
+                i += 1
+                break
+            body.append(lines[i])
+            i += 1
+        blocks.append((lang, '\n'.join(body), closed))
+    return blocks
+
+
+def is_document(html: str) -> bool:
+    return bool(re.search(r'<html\b', html, re.I) and re.search(r'</html\s*>', html, re.I))
 
 
 def extract_html(text: str):
     """Mechanically pull the HTML out of a chat answer. Returns (html | None, outcome, info).
 
-    Rule: every fenced block that is marked html or starts with an HTML tag, joined in order with a
-    newline. Without fences, the text from <!doctype or <html to </html>. A missing </html> means
-    the answer was cut off.
+    Rule: fenced blocks marked html, or starting with an HTML tag. If exactly one of them is a whole
+    document (<html> … </html>), it alone is the page and short example snippets are left out;
+    otherwise the blocks are joined in order with a newline. Without fences, the text from <!doctype
+    or <html to </html>. A missing </html> or an unclosed fence means the answer was cut off.
     """
-    blocks, unclosed = [], False
-    for match in FENCE.finditer(text):
-        lang, body, end = match.groups()
-        if lang or re.match(r'\s*<(!doctype|html|head|body|style|section|div)', body, re.I):
-            blocks.append(body)
-            unclosed = unclosed or end != '```'
-    if blocks:
-        html = '\n'.join(blocks)
+    html_blocks = [(body, closed) for lang, body, closed in code_blocks(text)
+                   if lang == 'html' or (not lang and HTML_START.match(body))]
+    info = {'blocks': len(html_blocks), 'unclosed_fence': any(not closed for _, closed in html_blocks), 'used': 'joined'}
+    documents = [(body, closed) for body, closed in html_blocks if is_document(body)]
+    if len(documents) == 1:
+        html, unclosed = documents[0][0], not documents[0][1]
+        info['used'] = 'single_document'
+    elif html_blocks:
+        html, unclosed = '\n'.join(body for body, _ in html_blocks), info['unclosed_fence']
     else:
         start = re.search(r'<!doctype html|<html', text, re.I)
         if not start:
-            return None, 'no_html', {'blocks': 0}
+            return None, 'no_html', info
         end = re.search(r'</html\s*>', text[start.start():], re.I)
         html = text[start.start(): start.start() + end.end()] if end else text[start.start():]
+        unclosed, info['used'] = False, 'unfenced'
     complete = bool(re.search(r'</html\s*>', html, re.I)) and not unclosed
-    return html, 'ok' if complete else 'truncated', {'blocks': len(blocks), 'unclosed_fence': unclosed}
+    return html, 'ok' if complete else 'truncated', info
 
 
 # --- allowed mechanical fixes ---------------------------------------------------------------------
 
+REMOTE = re.compile(r'^(?:[a-z][a-z0-9+.-]*:)?//|^(?:https?|data|blob):', re.I)
+
+
 def apply_allowed_fixes(raw: str, image_names):
-    """Deterministic: the same raw HTML always gives the same page.html and change list."""
+    """Deterministic: the same raw HTML always gives the same page.html and change list.
+
+    Only local paths are touched: remote (http, https, //), data: and blob: values stay as they are,
+    so their errors remain visible, and nothing inside <!-- comments --> is changed.
+    """
     changes = []
     names = set(image_names)
 
     def image(match):
         prefix, value, suffix = match.group(1), match.group(2), match.group(3)
+        if REMOTE.match(value.strip()):
+            return match.group(0)
         base = re.split(r'[/\\]', value.split('?')[0])[-1]
         if base in names and value != base:
             changes.append({'type': 'IMAGE_PATH', 'before': value, 'after': base, 'reason': ALLOWED_FIXES['IMAGE_PATH']})
             return prefix + base + suffix
         return match.group(0)
 
-    fixed = re.sub(r'(\bsrc\s*=\s*["\'])([^"\']+)(["\'])', image, raw, flags=re.I)
-    fixed = re.sub(r'(url\(\s*["\']?)([^"\')]+)(["\']?\s*\))', image, fixed, flags=re.I)
-
     def font(match):
         prefix, value, suffix = match.groups()
+        if REMOTE.match(value.strip()):
+            return match.group(0)
         found = re.search(rf'({"|".join(render.FONT_IDS)})/fonts\.css$', value)
         target = f'fonts/{found.group(1)}/fonts.css' if found else None
         if target and value != target:
@@ -123,7 +162,13 @@ def apply_allowed_fixes(raw: str, image_names):
             return prefix + target + suffix
         return match.group(0)
 
-    fixed = re.sub(r'(<link\b[^>]*href\s*=\s*["\'])([^"\']+)(["\'])', font, fixed, flags=re.I)
+    def fix(part):
+        part = re.sub(r'(\bsrc\s*=\s*["\'])([^"\']+)(["\'])', image, part, flags=re.I)
+        part = re.sub(r'(url\(\s*["\']?)([^"\')]+)(["\']?\s*\))', image, part, flags=re.I)
+        return re.sub(r'(<link\b[^>]*href\s*=\s*["\'])([^"\']+)(["\'])', font, part, flags=re.I)
+
+    pieces = re.split(r'(<!--.*?-->)', raw, flags=re.S)
+    fixed = ''.join(piece if piece.startswith('<!--') else fix(piece) for piece in pieces)
     return fixed, changes
 
 
@@ -145,9 +190,12 @@ def package_images(pkg: Path):
     return [p.name for p in sorted((pkg / 'images').iterdir())] if (pkg / 'images').is_dir() else []
 
 
-def iter_runs(runs: Path = RUNS):
+def iter_runs(runs: Path = RUNS, pilot_id: str | None = None):
+    """Runs, optionally only those of one pilot (several pilots may share a runs folder)."""
     for card in sorted(runs.glob('*/*/run-card.json')):
-        yield card.parent, read_json(card)
+        data = read_json(card)
+        if pilot_id is None or data.get('pilot_id') == pilot_id:
+            yield card.parent, data
 
 
 def find_run(run_id: str, runs: Path = RUNS) -> Path:
@@ -161,8 +209,8 @@ def slot_key(card) -> str:
     return f'{card["service"]}|{card["package"]}|rep{card["rep"]}'
 
 
-def slot_runs(runs: Path, service: str, package: str, rep: int):
-    return sorted(((d, c) for d, c in iter_runs(runs)
+def slot_runs(runs: Path, service: str, package: str, rep: int, pilot_id: str | None = None):
+    return sorted(((d, c) for d, c in iter_runs(runs, pilot_id)
                    if c['service'] == service and c['package'] == package and c['rep'] == rep),
                   key=lambda item: item[1]['created_at'])
 

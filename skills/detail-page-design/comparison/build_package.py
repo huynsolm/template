@@ -49,7 +49,7 @@ def build_prompt(package: str, version: str, instructions: str, doc: dict, image
         '## 스스로 덧붙이면 안 되는 표현',
         '',
         '- 입력에 없는 숫자(순서 번호 01·STEP 02는 예외)',
-        *[f'- {kind}: {pattern.replace("|", ", ").replace(chr(92), "")}' for kind, pattern in render.CLAIM_KINDS.items()],
+        *[f'- {kind}: {", ".join(words)}' for kind, words in render.CLAIM_WORDS.items()],
         '',
         '## 출력 규격',
         '',

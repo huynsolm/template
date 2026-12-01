@@ -21,8 +21,11 @@ import shutil
 import subprocess
 import sys
 import unicodedata
+from collections import Counter, defaultdict
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
+from urllib.parse import unquote, urlparse
+from urllib.request import url2pathname
 
 from PIL import Image
 from playwright.sync_api import sync_playwright
@@ -34,18 +37,25 @@ ALLOWED_FAMILIES = {'pretendard', 'gowun batang', 'black han sans', 'noto sans c
 MIN_FONT_PX = 22
 MAX_LABEL_CHARS = 24
 STAGED_LABEL = '연출 이미지입니다'
-CLAIM_KINDS = {
-    '과장·순위': r'최고|최초|최저|최상|1위|No\.?\s*1|유일|완벽|베스트|BEST',
-    '할인·가격': r'할인|특가|세일|SALE|무료|%',
-    '인증·보장': r'인증|특허|정품|보장|임상|검증',
-    '효능': r'보습|미백|주름|개선|예방|치료|살균|항균|효과|효능|진정|재생|저자극|무독성|천연|피부과|안전',
+# Words a designer must not add on their own. Shown to people as plain words (PROMPT.md), matched as regex.
+CLAIM_WORDS = {
+    '과장·순위': ['최고', '최초', '최저', '최상', '1위', 'No. 1', '유일', '완벽', '베스트', 'BEST'],
+    '할인·가격': ['할인', '특가', '세일', 'SALE', '무료', '%'],
+    '인증·보장': ['인증', '특허', '정품', '보장', '임상', '검증'],
+    '효능': ['보습', '미백', '주름', '개선', '예방', '치료', '살균', '항균', '효과', '효능', '진정', '재생', '저자극',
+           '무독성', '천연', '피부과', '안전'],
 }
+CLAIM_KINDS = {kind: '|'.join(r'No\.?\s*1' if w == 'No. 1' else re.escape(w) for w in words)
+               for kind, words in CLAIM_WORDS.items()}
 NEGATION = re.compile(r'아닙|아니|않|없|아님|무관')
-ORDINAL = re.compile(r'^(?:(?:STEP|POINT|NO\.?|CASE|PART|#)\s*)?0?\d{1,2}\.?$', re.I)
+# Order numbers only (01–20, STEP 02). "No. 1", "50", "99" are not order numbers.
+ORDINAL = re.compile(r'^(?:(?:STEP|POINT|CASE|PART|#)\s*)?(?:0?[1-9]|1\d|20)\.?$', re.I)
 QA = re.compile(r'^[QA][.:]?$')
 STARS = re.compile(r'^[★☆]{1,5}$')
 NON_TEXT_KEYS = {'id', 'type', 'image', 'fact_ids', 'fact_id', 'permission_confirmed', 'brand_color',
-                 'schema_version', 'staged', 'rating'}
+                 'schema_version', 'staged', 'rating', 'alt'}
+OPTIONAL_KEYS = {'alt'}  # approved text that may be shown but need not be (image descriptions)
+WARN_ONLY_MISSING = re.compile(r'^product\.category$|groups\[\d+\]\.name$')
 KST = timezone(timedelta(hours=9))
 
 
@@ -59,14 +69,15 @@ def sha(path: Path) -> str:
 
 # --- source document ------------------------------------------------------------------------------
 
-def source_strings(doc: dict):
-    """(label, text) for every string the page may show."""
+def source_strings(doc: dict, optional: bool = False):
+    """(label, text) for every string the page should show; with optional=True also those it may show (alt)."""
     out = []
+    skip = NON_TEXT_KEYS - (OPTIONAL_KEYS if optional else set())
 
     def walk(value, path):
         if isinstance(value, dict):
             for key, item in value.items():
-                if key not in NON_TEXT_KEYS:
+                if key not in skip:
                     walk(item, f'{path}.{key}' if path else key)
         elif isinstance(value, list):
             for index, item in enumerate(value):
@@ -80,27 +91,32 @@ def source_strings(doc: dict):
     return out
 
 
-def required_strings(doc: dict):
-    """Strings whose absence is an error: buying decisions and legal notices depend on them."""
-    req = [('상품명', doc['product']['name'])]
+def required_items(doc: dict):
+    """(label, text, section id or None) whose absence is an error: buying decisions and legal notices depend on them.
+    Items with a section id must appear inside that section, as many times as the source lists them."""
+    req = [('상품명', doc['product']['name'], None)]
     if doc['product'].get('price'):
-        req.append(('가격', doc['product']['price']))
+        req.append(('가격', doc['product']['price'], None))
     for section in doc.get('sections', []):
-        kind = section.get('type')
+        kind, sid = section.get('type'), section.get('id')
         if kind == 'notice':
-            req.append(('구매 안내', section['body']))
+            req.append(('구매 안내', section['body'], sid))
         elif kind == 'spec':
             if section.get('rows'):
-                req += [('사양표', cell) for row in section['rows'] for cell in row]
+                req += [('사양표', cell, sid) for row in section['rows'] for cell in row]
             table = section.get('spec_table')
             if table:
-                req += [('사양표 열', c) for c in table['columns']]
-                req += [('사양표', cell) for row in table['rows'] for cell in row]
-                req += [('사양표 주석', n) for n in table.get('notes', [])]
+                req += [('사양표 열', c, sid) for c in table['columns']]
+                req += [('사양표', cell, sid) for row in table['rows'] for cell in row]
+                req += [('사양표 주석', n, sid) for n in table.get('notes', [])]
         elif kind == 'review':
             for item in section['items']:
-                req += [('후기', item['text']), ('후기 출처', item['source'])]
+                req += [('후기', item['text'], sid), ('후기 출처', item['source'], sid)]
     return req
+
+
+def required_strings(doc: dict):
+    return [(label, text) for label, text, _ in required_items(doc)]
 
 
 def image_paths(doc: dict):
@@ -136,7 +152,13 @@ def staged_count(doc: dict) -> int:
 
 # --- static HTML checks ---------------------------------------------------------------------------
 
+XML_NAMESPACE = re.compile(r'\bxmlns(?::\w+)?\s*=\s*["\']https?://www\.w3\.org/[^"\']*["\']', re.I)
+
+
 def static_checks(html: str, report):
+    # Comments and XML namespace names are not requests; the browser blocks real requests anyway.
+    html = re.sub(r'<!--.*?-->|/\*.*?\*/', '', html, flags=re.S)
+    html = XML_NAMESPACE.sub('', html)
     if re.search(r'<script\b', html, re.I):
         report.error('SCRIPT', '<script>는 쓸 수 없습니다.')
     if re.search(r'@import', html, re.I):
@@ -149,7 +171,7 @@ def static_checks(html: str, report):
 
 
 def stage_fonts(html: str, html_dir: Path, fonts_dir: Path | None):
-    needed = re.findall(rf'href\s*=\s*["\']fonts/({"|".join(FONT_IDS)})/fonts\.css', html)
+    needed = re.findall(rf'href\s*=\s*["\']fonts/({"|".join(FONT_IDS)})/fonts\.css', html, re.I)
     for font_id in set(needed):
         target = html_dir / 'fonts' / font_id
         if target.is_dir():
@@ -181,8 +203,13 @@ def chromium_executable(default: str):
 
 COLLECT_JS = r"""
 () => {
-  const parse = c => { const m = c.match(/rgba?\(([^)]+)\)/); if (!m) return null;
-    const p = m[1].split(/[ ,\/]+/).filter(Boolean).map(Number); return [p[0], p[1], p[2], p.length > 3 ? p[3] : 1]; };
+  // Any CSS colour (rgb, oklch, lab, color(), color-mix...) normalised to sRGB through a 1x1 canvas.
+  const canvas = document.createElement('canvas'); canvas.width = canvas.height = 1;
+  const ctx = canvas.getContext('2d', {willReadFrequently: true});
+  const parse = c => { if (!c || c === 'transparent') return [0,0,0,0];
+    ctx.clearRect(0, 0, 1, 1); ctx.fillStyle = 'rgba(0,0,0,0)'; ctx.fillStyle = c; ctx.fillRect(0, 0, 1, 1);
+    const d = ctx.getImageData(0, 0, 1, 1).data; return [d[0], d[1], d[2], d[3] / 255]; };
+  const opacityOf = el => { let o = 1; for (let e = el; e; e = e.parentElement) o *= Number(getComputedStyle(e).opacity); return o; };
   const blend = (top, bottom) => { const a = top[3]; return [0,1,2].map(i => top[i]*a + bottom[i]*(1-a)).concat([1]); };
   const visible = el => { for (let e = el; e; e = e.parentElement) { const s = getComputedStyle(e);
     if (s.display === 'none' || s.visibility === 'hidden' || Number(s.opacity) === 0) return false; } return true; };
@@ -191,7 +218,7 @@ COLLECT_JS = r"""
   const walker = document.createTreeWalker(document.body, NodeFilter.SHOW_TEXT);
   for (let node; (node = walker.nextNode());) {
     const raw = node.textContent; if (!raw.trim()) continue;
-    const el = node.parentElement; if (!el || ['STYLE','TITLE','SCRIPT'].includes(el.tagName) || !visible(el)) continue;
+    const el = node.parentElement; if (!el || ['STYLE','TITLE','SCRIPT'].includes(el.tagName.toUpperCase()) || !visible(el)) continue;
     const range = document.createRange(); range.selectNodeContents(node);
     const all = () => [...range.getClientRects()].filter(r => r.width > 0 && r.height > 0);
     let rects = all(); if (!rects.length) continue;
@@ -212,22 +239,30 @@ COLLECT_JS = r"""
     const s = getComputedStyle(el);
     let bg = null, uncertain = false; const layers = [];
     for (const under of document.elementsFromPoint(cx, cy)) {
-      if (['IMG','VIDEO','CANVAS','svg','PICTURE'].includes(under.tagName) && under !== el) { uncertain = true; break; }
+      if (['IMG','VIDEO','CANVAS','SVG','PICTURE'].includes(under.tagName.toUpperCase()) && under !== el) { uncertain = true; break; }
       const us = getComputedStyle(under);
       if (us.backgroundImage !== 'none') { uncertain = true; break; }
       const c = parse(us.backgroundColor); if (c && c[3] > 0) { layers.push(c); if (c[3] >= 1) break; }
     }
     if (!uncertain) { bg = [255,255,255,1]; for (const c of layers.reverse()) bg = blend(c, bg); }
-    let fg = parse(s.color); if (bg && fg && fg[3] < 1) fg = blend(fg, bg);
+    let fg = parse(s.color); fg[3] *= opacityOf(el); if (bg && fg[3] < 1) fg = blend(fg, bg);
     const sec = el.closest('[data-section]');
     texts.push({text: raw, section: sec ? sec.getAttribute('data-section') : null, family: s.fontFamily,
       size: parseFloat(s.fontSize), weight: Number(s.fontWeight) || 400, fg, bg, uncertain, clipped, offscreen});
   }
   window.scrollTo(0, 0);
   const pseudo = [];
-  for (const sheet of document.styleSheets) { let rules; try { rules = sheet.cssRules; } catch (e) { continue; }
-    for (const rule of rules) { const c = rule.style && rule.style.getPropertyValue('content');
-      if (c && /["'][^"']*[\p{L}\p{N}][^"']*["']|counter\(/u.test(c)) pseudo.push({selector: rule.selectorText, content: c}); } }
+  const walkRules = rules => { for (const rule of rules) {
+    if (rule.cssRules) walkRules(rule.cssRules);  // @media, @supports, @layer, nesting
+    const c = rule.style && rule.style.getPropertyValue('content');
+    if (c && /["'][^"']*[\p{L}\p{N}][^"']*["']|counter\(|attr\(/u.test(c)) pseudo.push({selector: rule.selectorText, content: c}); } };
+  for (const sheet of document.styleSheets) { try { walkRules(sheet.cssRules); } catch (e) { continue; } }
+  const onlyShadow = f => f.replace(/drop-shadow\((?:[^()]|\([^()]*\))*\)/g, '').trim() === '';
+  const colourEffects = el => { const out = [];
+    for (let e = el; e; e = e.parentElement) { const s = getComputedStyle(e);
+      if (s.filter !== 'none' && !onlyShadow(s.filter)) out.push('filter: ' + s.filter);
+      if (s.mixBlendMode !== 'normal') out.push('mix-blend-mode: ' + s.mixBlendMode); }
+    return out; };
   const images = [];
   for (const el of document.querySelectorAll('*')) {
     const s = getComputedStyle(el); const urls = [];
@@ -235,7 +270,7 @@ COLLECT_JS = r"""
       natural: [el.naturalWidth, el.naturalHeight], box: [el.clientWidth, el.clientHeight], fit: s.objectFit});
     for (const m of s.backgroundImage.matchAll(/url\("?([^")]+)"?\)/g)) urls.push({src: m[1], broken: false});
     for (const u of urls) { const sec = el.closest('[data-section]');
-      images.push(Object.assign(u, {filter: s.filter, blend: s.mixBlendMode, opacity: Number(s.opacity),
+      images.push(Object.assign(u, {effects: colourEffects(el), opacity: opacityOf(el),
         section: sec ? sec.getAttribute('data-section') : null})); }
   }
   const loaded = [...document.fonts].filter(f => f.status === 'loaded').map(f => f.family.replace(/["']/g, ''));
@@ -286,7 +321,10 @@ def covered_mask(nodes, doc):
     for node in nodes:
         starts.append(pos)
         pos += len(node)
-    for source in {norm(text) for _, text in source_strings(doc)}:
+    sources = {norm(text) for _, text in source_strings(doc, optional=True)}
+    if staged_count(doc):
+        sources.add(norm(STAGED_LABEL))  # required label, not designer text
+    for source in sources:
         if len(source) < 2:
             for start, node in zip(starts, nodes):
                 if node == source:
@@ -324,10 +362,10 @@ def claim_candidates(segment, item, report):
 
 def classify_text(data, doc, report):
     for rule in data['pseudo']:
-        report.warn('PSEUDO_CONTENT', f'CSS content로 넣은 글자: {rule["selector"]} {{content: {rule["content"]}}} — 검사에서 빠지므로 HTML 글자로 바꾸세요.')
+        report.error('PSEUDO_CONTENT', f'CSS content로 넣은 글자: {rule["selector"]} {{content: {rule["content"]}}} — 검사할 수 없으므로 HTML 글자로 쓰세요.')
     if not doc:
         return
-    has_review = any(s.get('type') == 'review' for s in doc.get('sections', []))
+    ratings = {item['rating'] for s in doc.get('sections', []) if s.get('type') == 'review' for item in s['items']}
     nodes = [norm(item['text']) for item in data['texts']]
     _, mask, starts = covered_mask(nodes, doc)
     for item, node, start in zip(data['texts'], nodes, starts):
@@ -336,12 +374,12 @@ def classify_text(data, doc, report):
         for segment in segments:
             shown = item['text'].strip() if whole else segment
             if STARS.match(segment):
-                if not has_review:
-                    report.error('ADDED_STARS', f'후기가 없는데 별 기호를 넣었습니다: {shown}', item['section'])
+                if segment.count('★') not in ratings:
+                    report.error('ADDED_STARS', f'후기 rating과 맞지 않는 별 기호: {shown}', item['section'])
                 continue
+            claim_candidates(segment, item, report)  # before the skips below: "%" alone is still a candidate
             if ORDINAL.match(segment) or QA.match(segment) or not re.search(r'[\w가-힣]', segment):
                 continue
-            claim_candidates(segment, item, report)
             if re.search(r'\d', segment):
                 report.error('ADDED_NUMBER', f'원문에 없는 숫자가 들어간 글자: "{shown}"', item['section'])
             elif len(segment) > MAX_LABEL_CHARS:
@@ -352,20 +390,33 @@ def classify_text(data, doc, report):
 
 def coverage(data, doc, report):
     page = norm(''.join(item['text'] for item in data['texts']))
-    reported = set()
-    for label, text in required_strings(doc):
-        if norm(text) not in page and norm(text) not in reported:
-            reported.add(norm(text))
-            report.error('MISSING_REQUIRED', f'{label}이(가) 페이지에 없습니다: "{text[:60]}"')
+    by_section = defaultdict(str)
+    for item in data['texts']:
+        by_section[item['section']] += norm(item['text'])
+    present = set(by_section) - {None}
+    # Required items: product name and price anywhere; spec/notice/review items inside their own section,
+    # as many times as the source lists them (a spec row cannot be dropped because its value is shown elsewhere).
+    needed = Counter((label, norm(text), sid) for label, text, sid in required_items(doc))
+    shown_text = {norm(t): t for _, t, _ in required_items(doc)}
+    for (label, key, sid), count in needed.items():
+        scoped = sid if sid and present else None
+        found = (by_section.get(scoped, '') if scoped else page).count(key)
+        if found < count:
+            where = f'구간 {sid}에 ' if scoped else '페이지에 '
+            report.error('MISSING_REQUIRED', f'{label}이(가) {where}{count}번 있어야 하는데 {found}번입니다: "{shown_text[key][:60]}"', scoped)
     staged = staged_count(doc)
     if staged and page.count(norm(STAGED_LABEL)) < staged:
         report.error('MISSING_STAGED_LABEL', f'연출 이미지 {staged}장에 "{STAGED_LABEL}" 표시가 모두 있어야 합니다.')
-    seen = {norm(t) for _, t in required_strings(doc)}
+    # Every other approved string must be on the page too: a rewritten sentence shows up as missing + added text.
+    seen = set(shown_text)
     for label, text in source_strings(doc):
         if norm(text) not in seen and norm(text) not in page:
             seen.add(norm(text))
-            report.warn('MISSING_TEXT', f'입력 문구가 페이지에 없습니다({label}): "{text[:60]}"')
-    present = {item['section'] for item in data['texts']} - {None}
+            message = f'입력 문구가 페이지에 없습니다(바뀌었거나 빠짐, {label}): "{text[:60]}"'
+            if WARN_ONLY_MISSING.search(label):
+                report.warn('MISSING_TEXT', message)
+            else:
+                report.error('MISSING_TEXT', message)
     if not present:
         report.warn('NO_SECTION_MARKS', 'data-section 표시가 없어 구간별 누락과 문제 위치를 알 수 없습니다.')
         return
@@ -418,6 +469,13 @@ def contrast_checks(data, report):
             report.error('CONTRAST', f'대비 {ratio:.2f}:1 (기준 {need}:1): "{text}"', item['section'])
 
 
+def local_path(src: str, html_dir: Path) -> Path:
+    """file:// URLs (percent-encoded, Windows drive letters) and relative paths to a local path."""
+    if src.startswith('file:'):
+        return Path(url2pathname(urlparse(src).path))
+    return html_dir / unquote(src.split('#')[0].split('?')[0])
+
+
 def image_checks(data, doc, html_dir: Path, source_dir: Path, report):
     allowed = source_images(doc, source_dir) if doc else {}
     used = set()
@@ -426,8 +484,7 @@ def image_checks(data, doc, html_dir: Path, source_dir: Path, report):
         if src.startswith('data:'):
             report.error('DATA_IMAGE', 'data: 이미지는 쓸 수 없습니다(입력 사진만 사용).', image['section'])
             continue
-        path = Path(re.sub(r'^file://', '', src)) if src.startswith('file://') else html_dir / src
-        path = path.resolve()
+        path = local_path(src, html_dir).resolve()
         if image['broken'] or not path.is_file():
             report.error('IMAGE_MISSING', f'사진을 불러오지 못했습니다: {src}', image['section'])
             continue
@@ -436,10 +493,10 @@ def image_checks(data, doc, html_dir: Path, source_dir: Path, report):
             if digest not in allowed:
                 report.error('IMAGE_NOT_IN_SOURCE', f'입력에 없는 사진: {path.name}', image['section'])
             used.add(digest)
-        if image['filter'] != 'none' or image['blend'] != 'normal':
-            report.error('IMAGE_FILTER', f'사진 색을 바꾸는 효과(filter/mix-blend-mode): {path.name}', image['section'])
+        if image['effects']:
+            report.error('IMAGE_FILTER', f'사진 색을 바꾸는 효과({"; ".join(image["effects"])}): {path.name}', image['section'])
         if image['opacity'] < 1:
-            report.warn('IMAGE_OPACITY', f'사진이 반투명합니다({image["opacity"]}): {path.name}', image['section'])
+            report.warn('IMAGE_OPACITY', f'사진이 반투명합니다({image["opacity"]:.2f}): {path.name}', image['section'])
         natural, box = image.get('natural'), image.get('box')
         if natural and box and image.get('fit') in ('fill', None) and all(natural) and all(box):
             ratio = (box[0] / box[1]) / (natural[0] / natural[1])

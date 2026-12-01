@@ -16,6 +16,7 @@ The answer is stored verbatim (response.md); page.raw.html is the mechanical ext
 differs from it only by the allowed path fixes, each listed in changes.json.
 """
 import argparse
+import shutil
 import sys
 from pathlib import Path
 
@@ -32,24 +33,36 @@ def check_model(config, service, model_shown, mode_shown):
 
 
 def store_attempt(target: Path, response_file: Path, outcome_flag, image_names):
-    """Save the answer and its mechanical extraction into target; return the attempt record."""
-    target.mkdir(parents=True)
+    """Save the answer and its mechanical extraction into target; return the attempt record.
+
+    Everything is checked before anything is written, and files are written to a staging folder that is
+    renamed at the end, so a rejected submission leaves nothing behind and can simply be sent again.
+    """
     raw_bytes = response_file.read_bytes()
-    (target / 'response.md').write_bytes(raw_bytes)
-    text = raw_bytes.decode('utf-8')
+    try:
+        text = raw_bytes.decode('utf-8')
+    except UnicodeDecodeError:
+        raise SystemExit('답변 파일이 UTF-8이 아닙니다. 답변을 UTF-8 텍스트로 다시 저장하세요.')
     html, auto_outcome, extraction = extract_html(text)
+    if outcome_flag and auto_outcome == 'ok':
+        raise SystemExit(f'답변에 완전한 HTML이 있는데 결과를 "{outcome_flag}"로 적었습니다. 완전한 HTML이 있으면 정상 출력입니다.')
+    if target.exists():
+        raise SystemExit(f'{target}가 이미 있습니다. 기록되지 않은 이전 시도의 흔적인지 확인하세요.')
     record = {'submitted_at': now(), 'auto_outcome': auto_outcome, 'extraction': extraction,
-              'response_sha256': sha_file(target / 'response.md'), 'raw_sha256': None, 'page_sha256': None, 'changes': 0}
-    if outcome_flag and auto_outcome == 'ok' and outcome_flag not in RETRYABLE:
-        raise SystemExit(f'답변에 완전한 HTML이 있는데 결과를 "{outcome_flag}"로 적었습니다. 확인하세요.')
-    record['outcome'] = outcome_flag or auto_outcome
-    record['outcome_source'] = 'operator' if outcome_flag else 'auto'
+              'response_sha256': None, 'raw_sha256': None, 'page_sha256': None, 'changes': 0,
+              'outcome': outcome_flag or auto_outcome, 'outcome_source': 'operator' if outcome_flag else 'auto'}
+    staging = target.parent / f'.{target.name}.tmp'
+    shutil.rmtree(staging, ignore_errors=True)
+    staging.mkdir(parents=True)
+    (staging / 'response.md').write_bytes(raw_bytes)
+    record['response_sha256'] = sha_file(staging / 'response.md')
     if html is not None:
-        (target / 'page.raw.html').write_text(html, encoding='utf-8')
+        (staging / 'page.raw.html').write_text(html, encoding='utf-8')
         fixed, changes = apply_allowed_fixes(html, image_names)
-        (target / 'page.html').write_text(fixed, encoding='utf-8')
-        write_json(target / 'changes.json', changes)
+        (staging / 'page.html').write_text(fixed, encoding='utf-8')
+        write_json(staging / 'changes.json', changes)
         record.update(raw_sha256=sha_text(html), page_sha256=sha_text(fixed), changes=len(changes))
+    staging.rename(target)
     return record
 
 
@@ -66,10 +79,12 @@ def submit_round1(args, config, config_sha, runs: Path, packages: Path):
         raise SystemExit('1라운드는 추가 요청 0회입니다. 추가 요청을 했다면 이 시도는 기록하지 말고 새 대화로 다시 하세요.')
     if args.memory is None:
         raise SystemExit('--memory off|on 을 적으세요(메모리·맞춤 지시 사용 여부).')
+    if args.memory == 'on' and not args.memory_note.strip():
+        raise SystemExit('--memory on이면 --memory-note에 켜져 있던 메모리·맞춤 지시 내용을 적으세요.')
     check_model(config, args.service, args.model_shown, args.mode_shown)
     pkg = package_dir(args.package, packages)
     manifest = read_json(pkg / 'MANIFEST.json')
-    previous = slot_runs(runs, args.service, args.package, args.rep)
+    previous = slot_runs(runs, args.service, args.package, args.rep, config['pilot_id'])
     if any(c['rounds']['1']['outcome'] not in RETRYABLE for _, c in previous):
         raise SystemExit('이 칸은 이미 1라운드 결과가 있습니다. 모델 쪽 결과(HTML 없음·잘림·거부 포함)는 다시 시도하지 않습니다.')
     if len(previous) >= MAX_ATTEMPTS:
@@ -78,6 +93,8 @@ def submit_round1(args, config, config_sha, runs: Path, packages: Path):
         attachments = manifest['image_order']
     elif args.attachments is not None:
         attachments = [a.strip() for a in args.attachments.split(',') if a.strip()]
+        if not attachments:
+            raise SystemExit('--attachments가 비어 있습니다. 첨부한 사진 이름을 적으세요(첨부하지 않았다면 그 시도는 기록하지 말고 다시 하세요).')
     else:
         raise SystemExit('첨부한 사진을 적으세요: --attachments-as-package 또는 --attachments a.png,b.png')
 
@@ -103,8 +120,12 @@ def submit_round1(args, config, config_sha, runs: Path, packages: Path):
 def submit_round2(args, config, runs: Path, packages: Path):
     if not args.same_conversation:
         raise SystemExit('2라운드는 그 실행의 1라운드 대화에서 이어서 합니다(--same-conversation).')
+    if args.extra_messages:
+        raise SystemExit('2라운드는 feedback.md 한 번만 보냅니다(추가 요청 0회). 추가 요청을 했다면 이 결과는 기록하지 말고 알려 주세요.')
     run_dir = find_run(args.run_id, runs)
     card = read_json(run_dir / 'run-card.json')
+    if card['pilot_id'] != config['pilot_id']:
+        raise SystemExit(f'다른 파일럿({card["pilot_id"]})의 실행입니다.')
     check_model(config, card['service'], args.model_shown, args.mode_shown)
     if card['rounds']['1']['outcome'] in RETRYABLE:
         raise SystemExit('1라운드가 서비스 측 실패로 끝난 실행입니다. 2라운드를 할 수 없습니다.')

@@ -2,7 +2,7 @@
   "pilot_id": "pilot-1",
   "track": "A",
   "prompt_version": "portable-v1.0",
-  "packages": ["ventilation-box-v1", "hand-cream-v1"],
+  "packages": ["ventilation-box-v2", "hand-cream-v2"],
   "repetitions": 1,
   "rounds": [1, 2],
   "evaluators": "단일 평가자(사용자)",
