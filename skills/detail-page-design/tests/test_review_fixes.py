@@ -240,3 +240,61 @@ def test_stars_verdicts_and_duplicate_ratings(env, tmp_path):
     text = report.build_report(env['config'], env['runs'], files, [key_path])
     assert '알 수 없는 판정값 1건' in text
     assert '| claude | 1 | 3 (3–3)' in text  # the later file only, counted once
+
+
+# --- Codex review (SKILL_REVIEW_CODEX.md) ---------------------------------------------------------
+
+VENT = CREAM.parents[1] / 'rich-ventilation-box' / 'files'
+
+
+def render_doc(tmp_path, files, html, folder):
+    work = tmp_path / folder
+    work.mkdir()
+    for image in files.glob('*.png'):
+        shutil.copy2(image, work / image.name)
+    (work / 'page.html').write_text(html, encoding='utf-8')
+    return render.run(work / 'page.html', files / 'input.json', tmp_path / f'out-{folder}')
+
+
+# C-1 managed browsers that block file:// — pages are served on 127.0.0.1 and file:// is never loaded
+def test_pages_are_served_on_loopback_and_file_urls_are_blocked(tmp_path):
+    result = render_page(tmp_path, make_page(DOC))
+    assert result['info']['render_conditions']['served_from'].startswith('http://127.0.0.1')
+    assert 'IMAGE_MISSING' not in codes(result)
+    outside = (CREAM / 'cream-hero.png').resolve().as_uri()
+    result = render_page(tmp_path, make_page(DOC, extra=f'<img src="{outside}">'), folder='file-url')
+    # The browser refuses file:// from an http page (or our route blocks it): never loaded, always an error.
+    assert any(e['code'] in ('NETWORK', 'IMAGE_MISSING') and outside in e['message'] for e in result['errors'])
+
+
+# C-2 a changed number that contains the source number ("3개" -> "13개", "2.4 kg" -> "12.4 kg")
+@pytest.mark.parametrize('before, after', [('3개', '13개'), ('2.4 kg', '12.4 kg'), ('320 mm', '3200 mm')])
+def test_numbers_changed_around_a_source_value_are_errors(tmp_path, before, after):
+    doc = json.loads((VENT / 'input.json').read_text(encoding='utf-8'))
+    html = make_page(doc)
+    assert f'<p>{before}</p>' in html
+    html = html.replace(f'<p>{before}</p>', f'<p>{after}</p>')
+    result = render_doc(tmp_path, VENT, html, 'num')
+    found = codes(result)
+    assert 'ADDED_NUMBER' in found and ({'MISSING_REQUIRED', 'MISSING_TEXT'} & found), result['errors']
+
+
+# C-3 round 2 needs the feedback that feedback.py made, unchanged
+def test_round2_rejects_hand_written_or_edited_feedback(env):
+    pilot.lock(env['config'])
+    run_submit(env, answer(make_page(env['doc'])))
+    run_id = cards(env)[0]['run_id']
+    run_dir = common.find_run(run_id, env['runs'])
+    check_run.check(run_id, env['runs'], env['packages'])
+    (run_dir / 'round-1' / 'feedback.md').write_text('손으로 쓴 피드백', encoding='utf-8')
+    with pytest.raises(SystemExit, match='feedback.py'):
+        run_submit(env, answer(make_page(env['doc'])), round_no=2, run_id=run_id)
+    feedback.build_feedback(run_dir)
+    path = run_dir / 'round-1' / 'feedback.md'
+    path.write_text(path.read_text(encoding='utf-8') + '\n디자인을 더 화려하게.', encoding='utf-8')
+    with pytest.raises(SystemExit, match='다릅니다'):
+        run_submit(env, answer(make_page(env['doc'])), round_no=2, run_id=run_id)
+    feedback.build_feedback(run_dir)
+    run_submit(env, answer(make_page(env['doc'])), round_no=2, run_id=run_id)
+    card = cards(env)[0]
+    assert card['rounds']['2']['feedback_sha256'] == card['rounds']['1']['feedback']['sha256']

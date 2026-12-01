@@ -130,8 +130,11 @@ def submit_round2(args, config, runs: Path, packages: Path):
     if card['rounds']['1']['outcome'] in RETRYABLE:
         raise SystemExit('1라운드가 서비스 측 실패로 끝난 실행입니다. 2라운드를 할 수 없습니다.')
     feedback = run_dir / 'round-1' / 'feedback.md'
-    if not feedback.is_file():
+    made = card['rounds']['1'].get('feedback')
+    if not made or not feedback.is_file():
         raise SystemExit('먼저 feedback.py로 이 실행의 피드백을 만들고 같은 대화에 보내세요.')
+    if sha_file(feedback) != made['sha256']:
+        raise SystemExit('feedback.md가 feedback.py가 만든 내용과 다릅니다. 손으로 쓰거나 고친 피드백은 쓸 수 없습니다.')
     round2 = card['rounds'].get('2', {'attempts': [], 'same_conversation': True, 'feedback_sha256': sha_file(feedback)})
     if round2['attempts'] and round2['attempts'][-1]['outcome'] not in RETRYABLE:
         raise SystemExit('이 실행은 이미 2라운드 결과가 있습니다.')

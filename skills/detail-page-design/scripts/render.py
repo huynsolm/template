@@ -20,11 +20,14 @@ import re
 import shutil
 import subprocess
 import sys
+import threading
 import unicodedata
 from collections import Counter, defaultdict
 from datetime import datetime, timedelta, timezone
+from functools import partial
+from http.server import SimpleHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
-from urllib.parse import unquote, urlparse
+from urllib.parse import quote, unquote, urlparse
 from urllib.request import url2pathname
 
 from PIL import Image
@@ -309,6 +312,28 @@ class Report:
                 'visual_checks': self.visual_checks, 'info': self.info}
 
 
+def _joins_number(text: str, start: int, end: int) -> bool:
+    """Would text[start:end] be part of a longer number? ("3개" inside "13개", "2.4" inside "12.4")"""
+    before = text[start - 1] if start > 0 else ''
+    after = text[end] if end < len(text) else ''
+    if text[start].isdigit() and (before.isdigit() or (before in '.,' and start > 1 and text[start - 2].isdigit())):
+        return True
+    return text[end - 1].isdigit() and (after.isdigit() or (after in '.,' and end + 1 < len(text) and text[end + 1].isdigit()))
+
+
+def occurrences(text: str, source: str):
+    """Start positions of source in text, not counting matches that sit inside a longer number."""
+    index = text.find(source)
+    while index != -1:
+        if not _joins_number(text, index, index + len(source)):
+            yield index
+        index = text.find(source, index + 1)
+
+
+def count_occurrences(text: str, source: str) -> int:
+    return sum(1 for _ in occurrences(text, source))
+
+
 def covered_mask(nodes, doc):
     """Which characters of the page text belong to an occurrence of a whole source string.
 
@@ -330,10 +355,8 @@ def covered_mask(nodes, doc):
                 if node == source:
                     mask[start:start + len(node)] = b'\x01' * len(node)
             continue
-        index = page.find(source)
-        while index != -1:
+        for index in occurrences(page, source):
             mask[index:index + len(source)] = b'\x01' * len(source)
-            index = page.find(source, index + 1)
     return page, mask, starts
 
 
@@ -378,7 +401,8 @@ def classify_text(data, doc, report):
                     report.error('ADDED_STARS', f'후기 rating과 맞지 않는 별 기호: {shown}', item['section'])
                 continue
             claim_candidates(segment, item, report)  # before the skips below: "%" alone is still a candidate
-            if ORDINAL.match(segment) or QA.match(segment) or not re.search(r'[\w가-힣]', segment):
+            # Order numbers and Q/A count only as an element of their own, never as a piece of a source string.
+            if (whole and (ORDINAL.match(segment) or QA.match(segment))) or not re.search(r'[\w가-힣]', segment):
                 continue
             if re.search(r'\d', segment):
                 report.error('ADDED_NUMBER', f'원문에 없는 숫자가 들어간 글자: "{shown}"', item['section'])
@@ -400,17 +424,17 @@ def coverage(data, doc, report):
     shown_text = {norm(t): t for _, t, _ in required_items(doc)}
     for (label, key, sid), count in needed.items():
         scoped = sid if sid and present else None
-        found = (by_section.get(scoped, '') if scoped else page).count(key)
+        found = count_occurrences(by_section.get(scoped, '') if scoped else page, key)
         if found < count:
             where = f'구간 {sid}에 ' if scoped else '페이지에 '
             report.error('MISSING_REQUIRED', f'{label}이(가) {where}{count}번 있어야 하는데 {found}번입니다: "{shown_text[key][:60]}"', scoped)
     staged = staged_count(doc)
-    if staged and page.count(norm(STAGED_LABEL)) < staged:
+    if staged and count_occurrences(page, norm(STAGED_LABEL)) < staged:
         report.error('MISSING_STAGED_LABEL', f'연출 이미지 {staged}장에 "{STAGED_LABEL}" 표시가 모두 있어야 합니다.')
     # Every other approved string must be on the page too: a rewritten sentence shows up as missing + added text.
     seen = set(shown_text)
     for label, text in source_strings(doc):
-        if norm(text) not in seen and norm(text) not in page:
+        if norm(text) not in seen and not count_occurrences(page, norm(text)):
             seen.add(norm(text))
             message = f'입력 문구가 페이지에 없습니다(바뀌었거나 빠짐, {label}): "{text[:60]}"'
             if WARN_ONLY_MISSING.search(label):
@@ -469,14 +493,30 @@ def contrast_checks(data, report):
             report.error('CONTRAST', f'대비 {ratio:.2f}:1 (기준 {need}:1): "{text}"', item['section'])
 
 
-def local_path(src: str, html_dir: Path) -> Path:
-    """file:// URLs (percent-encoded, Windows drive letters) and relative paths to a local path."""
+def local_path(src: str, html_dir: Path, base_url: str | None = None) -> Path:
+    """A URL seen by the browser to a local path: the local preview server, file:// URLs
+    (percent-encoded, Windows drive letters), or a relative path."""
+    if base_url and src.startswith(base_url):
+        return html_dir / unquote(urlparse(src).path.lstrip('/'))
     if src.startswith('file:'):
         return Path(url2pathname(urlparse(src).path))
     return html_dir / unquote(src.split('#')[0].split('?')[0])
 
 
-def image_checks(data, doc, html_dir: Path, source_dir: Path, report):
+class QuietHandler(SimpleHTTPRequestHandler):
+    def log_message(self, *args):
+        pass
+
+
+def serve(folder: Path):
+    """Serve the page folder on 127.0.0.1 only. Some managed browsers block file:// pages; a loopback
+    server works everywhere and keeps every other request blockable."""
+    server = ThreadingHTTPServer(('127.0.0.1', 0), partial(QuietHandler, directory=str(folder)))
+    threading.Thread(target=server.serve_forever, daemon=True).start()
+    return server, f'http://127.0.0.1:{server.server_address[1]}/'
+
+
+def image_checks(data, doc, html_dir: Path, source_dir: Path, report, base_url: str | None = None):
     allowed = source_images(doc, source_dir) if doc else {}
     used = set()
     for image in data['images']:
@@ -484,7 +524,7 @@ def image_checks(data, doc, html_dir: Path, source_dir: Path, report):
         if src.startswith('data:'):
             report.error('DATA_IMAGE', 'data: 이미지는 쓸 수 없습니다(입력 사진만 사용).', image['section'])
             continue
-        path = local_path(src, html_dir).resolve()
+        path = local_path(src, html_dir, base_url).resolve()
         if image['broken'] or not path.is_file():
             report.error('IMAGE_MISSING', f'사진을 불러오지 못했습니다: {src}', image['section'])
             continue
@@ -550,25 +590,32 @@ def run(html_path: Path, source: Path | None = None, out: Path = Path('out'), fo
     stage_fonts(html, html_path.parent, fonts_dir or find_fonts_dir())
 
     blocked = []
-    with sync_playwright() as p:
-        executable = chromium_executable(p.chromium.executable_path)
-        browser = p.chromium.launch(executable_path=executable, args=['--font-render-hinting=none'])
-        page = browser.new_page(viewport={'width': PAGE_WIDTH, 'height': 1200}, device_scale_factor=1)
+    server, base_url = serve(html_path.parent)
+    try:
+        with sync_playwright() as p:
+            executable = chromium_executable(p.chromium.executable_path)
+            browser = p.chromium.launch(executable_path=executable, args=['--font-render-hinting=none', '--no-proxy-server'])
+            page = browser.new_page(viewport={'width': PAGE_WIDTH, 'height': 1200}, device_scale_factor=1)
 
-        def route(r):
-            if r.request.url.startswith(('file:', 'data:')):
-                r.continue_()
-            else:
-                blocked.append(r.request.url)
-                r.abort()
-        page.route('**/*', route)
-        page.goto(html_path.as_uri(), wait_until='load')
-        page.evaluate('document.fonts.ready')
-        page.wait_for_timeout(200)
-        data = page.evaluate(COLLECT_JS)
-        files = screenshot(page, data['height'], out, split)
-        chromium_version = browser.version
-        browser.close()
+            def route(r):
+                if r.request.url.startswith((base_url, 'data:')):
+                    r.continue_()
+                else:
+                    blocked.append(r.request.url)
+                    r.abort()
+            page.route('**/*', route)
+            response = page.goto(base_url + quote(html_path.name), wait_until='load')
+            if not response or not response.ok:
+                raise SystemExit(f'페이지를 열지 못했습니다: {html_path}')
+            page.evaluate('document.fonts.ready')
+            page.wait_for_timeout(200)
+            data = page.evaluate(COLLECT_JS)
+            files = screenshot(page, data['height'], out, split)
+            chromium_version = browser.version
+            browser.close()
+    finally:
+        server.shutdown()
+        server.server_close()
 
     for url in blocked:
         report.error('NETWORK', f'외부 요청 차단: {url}')
@@ -580,7 +627,7 @@ def run(html_path: Path, source: Path | None = None, out: Path = Path('out'), fo
             'render_py_sha256': sha(Path(__file__)), 'git_commit': git_commit(),
             'chromium': chromium_version, 'chromium_path': executable,
             'viewport_width': PAGE_WIDTH, 'device_scale_factor': 1, 'mobile_width': MOBILE_WIDTH,
-            'fonts_dir': str(fonts_dir or find_fonts_dir()), 'network': 'blocked',
+            'fonts_dir': str(fonts_dir or find_fonts_dir()), 'network': 'blocked', 'served_from': 'http://127.0.0.1 (loopback, page folder only)',
             'rendered_at': datetime.now(KST).isoformat(timespec='seconds'),
         },
         'html_sha256': sha(html_path), 'source_sha256': sha(source) if source else None,
@@ -591,7 +638,7 @@ def run(html_path: Path, source: Path | None = None, out: Path = Path('out'), fo
     layout_checks(data, report)
     font_checks(data, report)
     contrast_checks(data, report)
-    image_checks(data, doc, html_path.parent, source_dir, report)
+    image_checks(data, doc, html_path.parent, source_dir, report, base_url)
 
     result = report.as_dict()
     (out / 'check-report.json').write_text(json.dumps(result, ensure_ascii=False, indent=2), encoding='utf-8')

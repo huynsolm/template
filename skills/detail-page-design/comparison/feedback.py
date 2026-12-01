@@ -10,7 +10,7 @@ import argparse
 import sys
 from pathlib import Path
 
-from common import RETRYABLE, RUNS, find_run, read_json
+from common import RETRYABLE, RUNS, find_run, now, read_json, sha_file, sha_text, write_json
 
 FEEDBACK_VERSION = 'feedback-v1'
 MAX_ITEMS = 30
@@ -54,6 +54,13 @@ def build_feedback(run_dir: Path):
     body += ['', CLOSING, '']
     text = '\n'.join(body)
     (run_dir / 'round-1' / 'feedback.md').write_text(text, encoding='utf-8')
+    # Recorded in the run card: round 2 accepts only this exact file (not a hand-written one).
+    check_report = run_dir / record['dir'] / 'check' / 'fixed' / 'check-report.json'
+    card['rounds']['1']['feedback'] = {
+        'version': FEEDBACK_VERSION, 'sha256': sha_text(text), 'created_at': now(),
+        'check_report_sha256': sha_file(check_report) if check_report.is_file() else None,
+    }
+    write_json(run_dir / 'run-card.json', card)
     return text
 
 
