@@ -1,0 +1,9 @@
+description = "상세페이지 디자인 스킬·비교 파일럿 도구를 공용 검수 요청서대로 검수한다. 사용: /review:skill <검수자 이름, 예: GEMINI>"
+prompt = """
+너는 이 저장소의 검수자다. 검수자 이름: {{args}} (비어 있으면 GEMINI).
+아래 공용 검수 요청서(REVIEW_REQUEST_SKILL.md)를 그대로 따른다. 코드·테스트·다른 문서는 수정하지 않고, 보고서 SKILL_REVIEW_<검수자 이름>.md 한 파일만 만든다.
+다른 검수자의 보고서(SKILL_REVIEW_*.md)는 읽지 않는다. 실행하지 못한 항목은 "실행 못함"과 이유를 적는다.
+커밋·푸시는 사용자가 허락한 경우에만 한다.
+
+@{REVIEW_REQUEST_SKILL.md}
+"""

@@ -1,12 +1,19 @@
-# Codex 요청: 상세페이지 디자인 스킬과 서비스 비교 파일럿 도구 검수
+# 검수 요청 (공용): 상세페이지 디자인 스킬과 서비스 비교 파일럿 도구
 
-> 이 문서를 Codex에 그대로 전달하세요. **코드 수정이 아니라 검수 보고서 작성**을 요청합니다.
+> Codex·Gemini 등 어느 검수자에게나 이 문서를 그대로 전달하세요. **코드 수정이 아니라 검수 보고서 작성**을 요청합니다.
+> 전달 방법: Codex는 이 문서 전달, Gemini CLI는 저장소에서 `/review:skill <검수자 이름>`(`.gemini/commands/review/skill.toml`), 그 밖의 도구는 이 문서를 첫 메시지로 붙여넣기.
+
+## 0. 검수자 공통 규칙
+- **독립 검수**: 다른 검수자의 보고서(`SKILL_REVIEW_*.md`)를 읽지 않는다. 이미 있어도 열지 않는다.
+- **검수자 이름**을 정해(예: `CODEX`, `GEMINI`) 보고서 파일 이름과 첫 줄에 쓴다. 보고서 첫 줄에 도구·모델명(화면·설정에 보이는 그대로)과 검수 날짜를 적는다.
+- **실행하지 못한 것은 그렇게 적는다**: 테스트·렌더링·흐름 재현을 실행하지 못했다면(코드 실행이 없는 환경 등) 요약에 "실행 못함"과 이유를 쓰고, 해당 판정 근거를 "읽기만 함"으로 표시한다. 실행하지 않은 결과를 추정해 통과로 쓰지 않는다.
+- **이해 상충 주의**: Claude·ChatGPT·Gemini는 이 비교 실험의 참가 서비스다. 코드 결함 지적은 그대로 하되, 지시문(`portable/instructions.md`)·평가 기준·패키지처럼 **실험 조건을 바꾸자는 제안**은 발견 사항과 분리해 "실험 조건 변경 제안" 절에 적는다. 채택은 사용자가 정한다. 고정된 패키지(`comparison/packages/`)는 고치지 않는다(바꾸려면 버전을 올린다).
 
 ## 1. 요청
 - 저장소·브랜치: `huynsolm/template`, **`claude/charming-hypatia-ahzpc7`** (M9 작업 브랜치 `ccr-f9c07036-vgvm5j`와 다름. 이 브랜치는 M9 커밋 `7e2ce7d` 위에서 시작)
-- 범위: `7e2ce7d..HEAD` — 모두 `skills/detail-page-design/` 아래 새 파일과 이 문서. **`detail-page-auto/`(앱)는 바뀌지 않았다**(`git diff 7e2ce7d..HEAD -- detail-page-auto`가 비어 있어야 함).
+- 범위: `7e2ce7d..HEAD` — `skills/detail-page-design/` 아래 새 파일, Gemini CLI 설정(`GEMINI.md`, `.gemini/commands/`), 이 문서. **`detail-page-auto/`(앱)는 바뀌지 않았다**(`git diff 7e2ce7d..HEAD -- detail-page-auto`가 비어 있어야 함).
 - 기준 문서: `skills/detail-page-design/COMPARISON_PLAN.md`(v0.2), `skills/detail-page-design/SKILL.md`, `AGENTS.md`(적용 가능한 규칙)
-- 산출물: `SKILL_REVIEW.md`(한국어) **한 파일만** 커밋·푸시. 코드·테스트·다른 문서는 수정하지 않는다.
+- 산출물: `SKILL_REVIEW_<검수자>.md`(한국어, 예: `SKILL_REVIEW_CODEX.md`, `SKILL_REVIEW_GEMINI.md`) **한 파일만** 커밋·푸시. 코드·테스트·다른 문서는 수정하지 않는다. 푸시 권한이 없으면 보고서 전문을 답변으로 낸다.
 
 ## 2. 배경 (사용자 결정)
 - 앱의 7개 테마가 단조로워, 디자인은 AI(사용자가 구독 중인 채팅 서비스)가 상품마다 새로 짜고, 앱은 문구 검수·사실 확인을 맡는 방향을 검토 중이다(2026-12-01).
@@ -19,11 +26,13 @@
 git fetch origin && git checkout claude/charming-hypatia-ahzpc7 && git pull --ff-only
 git diff --stat 7e2ce7d..HEAD -- detail-page-auto          # 비어 있어야 함
 cd detail-page-auto
-# .venv가 없으면: python3 -m venv .venv && .venv/bin/python -m pip install --require-hashes -r requirements.lock
+# .venv가 없으면: python3.12 -m venv .venv && .venv/bin/python -m pip install --require-hashes -r requirements.lock
+#                 (Chromium이 없으면 .venv/bin/python -m playwright install chromium)
 cd ../skills/detail-page-design
 ../../detail-page-auto/.venv/bin/python -m pytest tests -q -p no:cacheprovider
 git -C ../.. status --porcelain=v1                          # 테스트 후 깨끗해야 함
 ```
+Windows는 `.venv\Scripts\python.exe`를 쓴다.
 - 작성 환경 결과: `12 passed`(Linux, Chromium 158). 테스트는 실제 Chromium으로 렌더링하며, 실제 AI 서비스·네트워크는 호출하지 않는다(가상 답변 텍스트 사용).
 - 가능하면 흐름 재현: `comparison/README.md`의 0~5단계를 **임시 폴더**(`--config`, `--runs`로 지정)에서 가상 답변으로 실행해 제출 → 검사 → 피드백 → 2라운드 → 평가 시트 → 보고서가 이어지는지 확인한다. 커밋된 `pilot-config.json`·`packages/`는 바꾸지 않는다.
 
@@ -44,6 +53,7 @@ git -C ../.. status --porcelain=v1                          # 테스트 후 깨�
 | `comparison/packages/{ventilation-box-v1,hand-cream-v1}/` | 고정 패키지(생성물, 수정 금지 대상) |
 | `evals/*` | 가상 상품 3개(환기함·보틀·핸드크림) 입력과 스킬 테스트 케이스. 핸드크림 사진은 `make_images.py`(Pillow)로 그림 |
 | `tests/test_comparison.py` | 자동 테스트 12개 |
+| `GEMINI.md`, `.gemini/commands/` | Gemini CLI에서 스킬·검수 요청을 쓰기 위한 설정(사용자 명령 `/detail-page:design`, `/review:skill`) |
 
 ## 5. 중점 확인 항목
 1. **문구 불변 검사의 정확성** (`render.py:277 covered_mask`, `:325 classify_text`)
@@ -71,16 +81,19 @@ git -C ../.. status --porcelain=v1                          # 테스트 후 깨�
 - 보고서의 서비스별 중앙값은 상품·반복을 합쳐 계산한다(파일럿은 상품 2 × 반복 1).
 - 모델명·대화 연결·메모리 설정은 운영자가 화면을 보고 입력하는 값이다.
 
-## 7. 보고서 형식 (`SKILL_REVIEW.md`)
+## 7. 보고서 형식 (`SKILL_REVIEW_<검수자>.md`)
 ```markdown
-# 상세페이지 디자인 스킬·비교 파일럿 도구 검수 보고서
+# 상세페이지 디자인 스킬·비교 파일럿 도구 검수 보고서 — <검수자>
+검수자 도구·모델: <화면에 보이는 그대로> / 검수 날짜: <YYYY-MM-DD> / 검수 커밋: <git rev-parse HEAD>
 ## 요약
 - 판정: 파일럿 진행 가능 / 조건부 / 재작업 필요
-- 실행 결과(테스트 수, git status, 흐름 재현 여부)
+- 실행 결과(테스트 수, git status, 흐름 재현 여부 — 실행 못한 항목은 "실행 못함"과 이유)
 ## 중점 항목별 판정
 | # | 판정 | 근거 |
 ## 발견 사항
 | # | 심각도(Critical/Important/Minor) | 파일:줄 | 내용 | 재현 방법 | 수정 방향 |
 ## 계획 대비 강제 여부
 | 계획 절 | 도구로 강제 / 문서 규칙만 | 비고 |
+## 실험 조건 변경 제안 (사용자 결정 사항, 발견 사항과 분리)
+| # | 대상(지시문·평가 기준·패키지 등) | 제안 | 이유 |
 ```

@@ -81,4 +81,4 @@ python scripts/render.py page.html --source input.json --out out/
 - 앱 작업 폴더에서 왔다면: 이 결과는 아직 앱의 승인을 거치지 않은 디자인 초안이라는 점
 
 ## 스크립트를 실행할 수 없는 환경
-claude.ai 채팅이나 코드 실행이 없는 환경에서는 HTML만 만들어 준다. 사용자는 HTML을 작업 폴더에 저장하고 저장소에서 `render.py`를 실행해 검사한다. ChatGPT·Gemini에서 같은 작업을 하려면 `portable/portable-prompt.md`를 프로젝트 지침(또는 Gem 지침)으로 쓴다.
+claude.ai 채팅이나 코드 실행이 없는 환경에서는 HTML만 만들어 준다. 사용자는 HTML을 작업 폴더에 저장하고 저장소에서 `render.py`를 실행해 검사한다. ChatGPT·Gemini에서 같은 작업을 하려면 `portable/portable-prompt.md`를 본다(ChatGPT 프로젝트·Gemini Gem 지침, 또는 Gemini CLI의 `/detail-page:design` 명령과 스킬 연결).
