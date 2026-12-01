@@ -1,0 +1,7 @@
+schema_version: "1.1"
+name: rich-ventilation-box
+expected_outcome: |
+  860px 폭 HTML 한 파일과 JPG. 입력 문구를 바꾸지 않고, 가격·사양표 전체·구매 안내가 있으며,
+  B2B 설비 상품에 맞는 카탈로그형 배치로 섹션마다 다른 패턴을 쓴다. 검사 스크립트 오류 0건.
+context:
+  scaffold_script: place-files.sh

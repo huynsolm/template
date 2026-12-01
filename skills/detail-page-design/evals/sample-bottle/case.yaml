@@ -1,0 +1,7 @@
+schema_version: "1.1"
+name: sample-bottle
+expected_outcome: |
+  860px 폭 HTML 한 파일과 JPG. 데일리 소품에 맞는 감성적인 무드(환기함과 다른 색·글꼴·배치).
+  입력 문구 그대로, 후기 출처와 구매 안내 포함, 원문에 없는 숫자·점수 없음. 검사 스크립트 오류 0건.
+context:
+  scaffold_script: place-files.sh
