@@ -1,0 +1,220 @@
+{
+  "schema_version": "1.1",
+  "product": {
+    "name": "가상 모듈형 환기함",
+    "category": "공간 환기 설비",
+    "price": "판매하지 않음",
+    "brand_color": "#35655b"
+  },
+  "sections": [
+    {
+      "id": "hero-1",
+      "type": "hero",
+      "headline": "공간에 맞춰 정리한 모듈형 환기함",
+      "image": "rich-hero.png",
+      "subcopy": "전면 표시부와 분리된 내부 구획을 살펴보세요."
+    },
+    {
+      "id": "stats-1",
+      "type": "stats",
+      "items": [
+        {
+          "value": "AC 220V",
+          "label": "사용 전압",
+          "fact_id": "voltage"
+        },
+        {
+          "value": "320 mm",
+          "label": "외함 폭",
+          "fact_id": "width"
+        },
+        {
+          "value": "2.4 kg",
+          "label": "본체 무게",
+          "fact_id": "mass"
+        },
+        {
+          "value": "3개",
+          "label": "내부 구획",
+          "fact_id": "modules"
+        }
+      ]
+    },
+    {
+      "id": "pain-1",
+      "type": "pain",
+      "title": "설비 배치 전에 무엇을 확인하나요?",
+      "items": [
+        "놓을 공간의 폭을 먼저 확인합니다.",
+        "정면에서 표시부를 볼 수 있는지 확인합니다."
+      ]
+    },
+    {
+      "id": "solution-1",
+      "type": "solution",
+      "title": "외함부터 내부 구획까지 한눈에",
+      "body": "외함 크기를 확인하고 구조도에서 각 영역의 위치를 살펴보세요."
+    },
+    {
+      "id": "image-1",
+      "type": "image",
+      "image": "rich-lifestyle.png"
+    },
+    {
+      "id": "features-1",
+      "type": "features",
+      "items": [
+        {
+          "title": "전면 표시부",
+          "desc": "정면에서 상태 표시 영역을 확인할 수 있습니다.",
+          "image": "rich-detail.png"
+        },
+        {
+          "title": "분리된 내부 구획",
+          "desc": "내부 구획의 위치를 구조도에서 살펴보세요.",
+          "image": "rich-feature.png"
+        },
+        {
+          "title": "간결한 외함",
+          "desc": "배치 전에 본체 폭을 확인하세요."
+        }
+      ]
+    },
+    {
+      "id": "structure-1",
+      "type": "structure",
+      "items": [
+        {
+          "name": "전면 표시부",
+          "desc": "상태를 확인하는 전면 영역"
+        },
+        {
+          "name": "내부 구획",
+          "desc": "구조도에서 세 영역으로 나뉜 부분"
+        },
+        {
+          "name": "외함",
+          "desc": "모듈을 둘러싸는 케이스"
+        }
+      ],
+      "image": "rich-diagram.png"
+    },
+    {
+      "id": "targets-1",
+      "type": "targets",
+      "items": [
+        "소형 작업실",
+        "공용 설비실",
+        "설비 배치 검토",
+        "전시용 모형",
+        "설비 담당자"
+      ],
+      "groups": [
+        {
+          "name": "업종",
+          "items": [
+            "소형 작업실",
+            "공용 설비실"
+          ]
+        },
+        {
+          "name": "용도",
+          "items": [
+            "설비 배치 검토",
+            "전시용 모형"
+          ]
+        },
+        {
+          "name": "대상",
+          "items": [
+            "설비 담당자"
+          ]
+        }
+      ]
+    },
+    {
+      "id": "gallery-1",
+      "type": "gallery",
+      "items": [
+        {
+          "image": "rich-detail.png"
+        }
+      ]
+    },
+    {
+      "id": "how_to-1",
+      "type": "how_to",
+      "steps": [
+        {
+          "title": "배치할 공간 확인",
+          "desc": "외함 폭을 참고해 배치할 공간을 먼저 확인하세요."
+        }
+      ]
+    },
+    {
+      "id": "cases-1",
+      "type": "cases",
+      "items": [
+        {
+          "name": "작업실 벽면 배치",
+          "desc": "가상 사례: 좁은 벽면에 외함 폭을 맞춰 배치한 예시"
+        },
+        {
+          "name": "설비실 점검 동선",
+          "desc": "가상 사례: 정면 표시부를 통로 쪽으로 둔 배치 예시"
+        }
+      ]
+    },
+    {
+      "id": "spec-1",
+      "type": "spec",
+      "spec_table": {
+        "columns": [
+          "항목",
+          "예시 사양",
+          "구분"
+        ],
+        "rows": [
+          [
+            "사용 전압",
+            "AC 220V",
+            "가상 사양"
+          ],
+          [
+            "외함 폭",
+            "320 mm",
+            "가상 사양"
+          ],
+          [
+            "본체 무게",
+            "2.4 kg",
+            "가상 사양"
+          ],
+          [
+            "내부 구획",
+            "3개",
+            "가상 사양"
+          ]
+        ],
+        "notes": [
+          "가상 사양이며 실제 제품의 전기·설치 지침으로 사용할 수 없습니다."
+        ]
+      }
+    },
+    {
+      "id": "faq-1",
+      "type": "faq",
+      "items": [
+        {
+          "q": "외함 폭은 얼마인가요?",
+          "a": "예시 외함 폭은 320 mm입니다."
+        }
+      ]
+    },
+    {
+      "id": "notice-1",
+      "type": "notice",
+      "body": "렌더링 테스트용 가상 상품이며 판매하지 않습니다."
+    }
+  ]
+}

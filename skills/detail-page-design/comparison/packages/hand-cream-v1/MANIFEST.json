@@ -1,0 +1,28 @@
+{
+  "package": "hand-cream-v1",
+  "pkg_id": "hand-cream",
+  "version": 1,
+  "prompt_version": "portable-v1.0",
+  "instructions_sha256": "f3165fdc16e0b3c63d99d689174b695346816829a28d016ac1635519d3e45497",
+  "references_sha256": {
+    "moods.md": "ab186ba0bc090376f7ef65cd405a02efad8b01a9143831cf5eafdd9d3f1d79fd",
+    "section-patterns.md": "7a2c359b83719923aaf8ec79ef9a5a6ad74b3b1af653ec650f177fc1943d5b49",
+    "design-principles.md": "c211a5d6c335f3a8c4efa192a1b3af2a28c935782c17288f4b6fe218bcc5be5b",
+    "input-format.md": "cd24f8ad5e71103a7cec51082b23899f81afad5e29fc4ea2f9c0c00cb2418c07"
+  },
+  "image_order": [
+    "cream-hero.png",
+    "cream-texture.png",
+    "cream-detail.png",
+    "cream-lifestyle.png"
+  ],
+  "created_at": "2026-12-01T22:00:46+09:00",
+  "files": {
+    "PROMPT.md": "c8fa39c958e4594ef439a3c480f2f3cfa1cb1be6569022ae5f2938d5cbe1c0bf",
+    "images/cream-detail.png": "1ee7fc017f798dc8fd9c29302cc498a6c1772f8b5802b09b3cbded2eb079df5c",
+    "images/cream-hero.png": "4a8092c5102dbbce5e4c7afe896afa33295697309ada69dd506658ad68cc86ba",
+    "images/cream-lifestyle.png": "f8064f9bdebfb49f63c56e11012fa8d12d6ebeef1a7f06b29a26e12303daf9b2",
+    "images/cream-texture.png": "4225550a9644563e55e3322807c629d191d9e6ff752b7fc0bc8dd142088cb9a9",
+    "input.json": "84418a30f973fd152b4e3b22c75d58c06cba3d165fd392489e59e71470237db0"
+  }
+}

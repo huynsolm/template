@@ -3,8 +3,14 @@
 Usage:
     python render.py page.html --source input.json --out out/ [--fonts-dir DIR] [--split 0]
 
-Writes out/page.jpg (and out/page-01.jpg... with --split), out/check-report.json, and prints a
-summary. Exit code 1 when any error is found. No network access: every non-file request is blocked.
+Writes out/page.jpg, out/page-mobile.jpg (390px wide, for reading checks), out/page-01.jpg... with
+--split, out/check-report.json, and prints a summary. Exit code 1 when any error is found.
+No network access: every non-file request is blocked.
+
+Errors are objective rule breaks (text not in the source, missing required info, clipped text,
+external requests...). Claim words (superlatives, discounts, certifications, efficacy) are only
+*review candidates*: a word alone does not make a false claim ("미백 기능성 제품이 아닙니다" is not
+a whitening claim), so a person decides.
 """
 import argparse
 import hashlib
@@ -12,29 +18,43 @@ import io
 import json
 import re
 import shutil
+import subprocess
 import sys
 import unicodedata
+from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
 from PIL import Image
 from playwright.sync_api import sync_playwright
 
 PAGE_WIDTH = 860
+MOBILE_WIDTH = 390
 FONT_IDS = ('pretendard', 'gowun-batang', 'black-han-sans')
 ALLOWED_FAMILIES = {'pretendard', 'gowun batang', 'black han sans', 'noto sans cjk kr'}
 MIN_FONT_PX = 22
+MAX_LABEL_CHARS = 24
 STAGED_LABEL = '연출 이미지입니다'
-# Words a designer must never add on their own: superlatives, rankings, discounts, certifications.
-BANNED = re.compile(r'최고|최초|최저|최상|1위|No\.?\s*1|유일|할인|특가|세일|SALE|무료|보장|완벽|인증|특허|정품|베스트|BEST|%', re.I)
+CLAIM_KINDS = {
+    '과장·순위': r'최고|최초|최저|최상|1위|No\.?\s*1|유일|완벽|베스트|BEST',
+    '할인·가격': r'할인|특가|세일|SALE|무료|%',
+    '인증·보장': r'인증|특허|정품|보장|임상|검증',
+    '효능': r'보습|미백|주름|개선|예방|치료|살균|항균|효과|효능|진정|재생|저자극|무독성|천연|피부과|안전',
+}
+NEGATION = re.compile(r'아닙|아니|않|없|아님|무관')
 ORDINAL = re.compile(r'^(?:(?:STEP|POINT|NO\.?|CASE|PART|#)\s*)?0?\d{1,2}\.?$', re.I)
 QA = re.compile(r'^[QA][.:]?$')
 STARS = re.compile(r'^[★☆]{1,5}$')
 NON_TEXT_KEYS = {'id', 'type', 'image', 'fact_ids', 'fact_id', 'permission_confirmed', 'brand_color',
                  'schema_version', 'staged', 'rating'}
+KST = timezone(timedelta(hours=9))
 
 
 def norm(text: str) -> str:
     return re.sub(r'\s+', '', unicodedata.normalize('NFC', text))
+
+
+def sha(path: Path) -> str:
+    return hashlib.sha256(path.read_bytes()).hexdigest()
 
 
 # --- source document ------------------------------------------------------------------------------
@@ -56,7 +76,7 @@ def source_strings(doc: dict):
 
     walk(doc.get('product', {}), 'product')
     for section in doc.get('sections', []):
-        walk({k: v for k, v in section.items()}, f'{section.get("type")}#{section.get("id")}')
+        walk(section, f'{section.get("type")}#{section.get("id")}')
     return out
 
 
@@ -83,21 +103,25 @@ def required_strings(doc: dict):
     return req
 
 
-def source_images(doc: dict, base: Path):
-    paths = set()
+def image_paths(doc: dict):
+    paths = []
 
     def walk(value):
         if isinstance(value, dict):
             for key, item in value.items():
-                if key == 'image' and isinstance(item, str):
-                    paths.add(item)
+                if key == 'image' and isinstance(item, str) and item not in paths:
+                    paths.append(item)
                 walk(item)
         elif isinstance(value, list):
             for item in value:
                 walk(item)
 
     walk(doc.get('sections', []))
-    return {sha(base / p): p for p in paths if (base / p).is_file()}
+    return paths
+
+
+def source_images(doc: dict, base: Path):
+    return {sha(base / p): p for p in image_paths(doc) if (base / p).is_file()}
 
 
 def staged_count(doc: dict) -> int:
@@ -108,10 +132,6 @@ def staged_count(doc: dict) -> int:
         if section.get('type') == 'gallery':
             count += sum(1 for item in section['items'] if item.get('staged'))
     return count
-
-
-def sha(path: Path) -> str:
-    return hashlib.sha256(path.read_bytes()).hexdigest()
 
 
 # --- static HTML checks ---------------------------------------------------------------------------
@@ -135,7 +155,7 @@ def stage_fonts(html: str, html_dir: Path, fonts_dir: Path | None):
         if target.is_dir():
             continue
         if fonts_dir is None:
-            raise SystemExit(f'글꼴 폴더를 찾지 못했습니다. --fonts-dir로 font-library 위치를 지정하세요.')
+            raise SystemExit('글꼴 폴더를 찾지 못했습니다. --fonts-dir로 font-library 위치를 지정하세요.')
         shutil.copytree(fonts_dir / font_id, target)
 
 
@@ -166,15 +186,28 @@ COLLECT_JS = r"""
   const blend = (top, bottom) => { const a = top[3]; return [0,1,2].map(i => top[i]*a + bottom[i]*(1-a)).concat([1]); };
   const visible = el => { for (let e = el; e; e = e.parentElement) { const s = getComputedStyle(e);
     if (s.display === 'none' || s.visibility === 'hidden' || Number(s.opacity) === 0) return false; } return true; };
+  const pageWidth = document.documentElement.clientWidth;
   const texts = [];
   const walker = document.createTreeWalker(document.body, NodeFilter.SHOW_TEXT);
   for (let node; (node = walker.nextNode());) {
     const raw = node.textContent; if (!raw.trim()) continue;
     const el = node.parentElement; if (!el || ['STYLE','TITLE','SCRIPT'].includes(el.tagName) || !visible(el)) continue;
     const range = document.createRange(); range.selectNodeContents(node);
-    const rects = [...range.getClientRects()].filter(r => r.width > 0 && r.height > 0); if (!rects.length) continue;
-    const r0 = rects[0]; window.scrollTo(0, Math.max(0, r0.top + window.scrollY - 200));
-    const r = [...range.getClientRects()].filter(r => r.width > 0 && r.height > 0)[0];
+    const all = () => [...range.getClientRects()].filter(r => r.width > 0 && r.height > 0);
+    let rects = all(); if (!rects.length) continue;
+    window.scrollTo(0, Math.max(0, rects[0].top + window.scrollY - 200));
+    rects = all();
+    // Clipped: part of the text lies outside an ancestor that hides overflow, or is cut with an ellipsis.
+    let clipped = false;
+    for (let a = el; a && a !== document.documentElement && !clipped; a = a.parentElement) {
+      const as = getComputedStyle(a);
+      if (as.textOverflow === 'ellipsis' && a.scrollWidth > a.clientWidth + 1) clipped = true;
+      if (as.overflowX === 'visible' && as.overflowY === 'visible') continue;
+      const ar = a.getBoundingClientRect();
+      for (const r of rects) if (r.left < ar.left - 1 || r.right > ar.right + 1 || r.top < ar.top - 1 || r.bottom > ar.bottom + 1) clipped = true;
+    }
+    const offscreen = rects.some(r => r.left + window.scrollX < -1 || r.right + window.scrollX > pageWidth + 1);
+    const r = rects[0];
     const cx = r.left + Math.min(r.width/2, 6), cy = r.top + r.height/2;
     const s = getComputedStyle(el);
     let bg = null, uncertain = false; const layers = [];
@@ -188,7 +221,7 @@ COLLECT_JS = r"""
     let fg = parse(s.color); if (bg && fg && fg[3] < 1) fg = blend(fg, bg);
     const sec = el.closest('[data-section]');
     texts.push({text: raw, section: sec ? sec.getAttribute('data-section') : null, family: s.fontFamily,
-      size: parseFloat(s.fontSize), weight: Number(s.fontWeight) || 400, fg, bg, uncertain});
+      size: parseFloat(s.fontSize), weight: Number(s.fontWeight) || 400, fg, bg, uncertain, clipped, offscreen});
   }
   window.scrollTo(0, 0);
   const pseudo = [];
@@ -198,7 +231,8 @@ COLLECT_JS = r"""
   const images = [];
   for (const el of document.querySelectorAll('*')) {
     const s = getComputedStyle(el); const urls = [];
-    if (el.tagName === 'IMG') urls.push({src: el.currentSrc || el.src, broken: !(el.complete && el.naturalWidth > 0)});
+    if (el.tagName === 'IMG') urls.push({src: el.currentSrc || el.src, broken: !(el.complete && el.naturalWidth > 0),
+      natural: [el.naturalWidth, el.naturalHeight], box: [el.clientWidth, el.clientHeight], fit: s.objectFit});
     for (const m of s.backgroundImage.matchAll(/url\("?([^")]+)"?\)/g)) urls.push({src: m[1], broken: false});
     for (const u of urls) { const sec = el.closest('[data-section]');
       images.push(Object.assign(u, {filter: s.filter, blend: s.mixBlendMode, opacity: Number(s.opacity),
@@ -225,7 +259,7 @@ def contrast(fg, bg):
 
 class Report:
     def __init__(self):
-        self.errors, self.warnings, self.added_text, self.visual_checks = [], [], [], []
+        self.errors, self.warnings, self.added_text, self.claim_candidates, self.visual_checks = [], [], [], [], []
         self.info = {}
 
     def error(self, code, message, section=None):
@@ -236,38 +270,84 @@ class Report:
 
     def as_dict(self):
         return {'ok': not self.errors, 'errors': self.errors, 'warnings': self.warnings,
-                'added_text': self.added_text, 'visual_checks': self.visual_checks, 'info': self.info}
+                'added_text': self.added_text, 'claim_candidates': self.claim_candidates,
+                'visual_checks': self.visual_checks, 'info': self.info}
+
+
+def covered_mask(nodes, doc):
+    """Which characters of the page text belong to an occurrence of a whole source string.
+
+    A short designer label that merely appears *inside* a source sentence somewhere else on the page
+    (e.g. "구조" vs. "구조도에서…") is not covered, so it is reported as added text.
+    """
+    page = ''.join(nodes)
+    mask = bytearray(len(page))
+    starts, pos = [], 0
+    for node in nodes:
+        starts.append(pos)
+        pos += len(node)
+    for source in {norm(text) for _, text in source_strings(doc)}:
+        if len(source) < 2:
+            for start, node in zip(starts, nodes):
+                if node == source:
+                    mask[start:start + len(node)] = b'\x01' * len(node)
+            continue
+        index = page.find(source)
+        while index != -1:
+            mask[index:index + len(source)] = b'\x01' * len(source)
+            index = page.find(source, index + 1)
+    return page, mask, starts
+
+
+def uncovered_segments(node, start, mask):
+    segment = ''
+    for offset, char in enumerate(node):
+        if mask[start + offset]:
+            if segment:
+                yield segment
+            segment = ''
+        else:
+            segment += char
+    if segment:
+        yield segment
+
+
+def claim_candidates(segment, item, report):
+    for kind, pattern in CLAIM_KINDS.items():
+        for match in re.finditer(pattern, segment, re.I):
+            report.claim_candidates.append({
+                'kind': kind, 'word': match.group(0), 'text': item['text'].strip(), 'section': item['section'],
+                'negated_context': bool(NEGATION.search(item['text'])),
+                'verdict': None,  # filled by a person: 'claim' | 'not_claim'
+            })
 
 
 def classify_text(data, doc, report):
-    sources = [norm(text) for _, text in source_strings(doc)] if doc else []
-    has_review = bool(doc) and any(s.get('type') == 'review' for s in doc.get('sections', []))
-    for item in data['texts']:
-        text = item['text'].strip()
-        key = norm(text)
-        if not key or (doc and any(key in s for s in sources)):
-            continue
-        if not doc:
-            continue
-        if STARS.match(key):
-            if not has_review:
-                report.error('ADDED_STARS', f'후기가 없는데 별 기호를 넣었습니다: {text}', item['section'])
-            continue
-        if ORDINAL.match(key) or QA.match(key):
-            continue
-        if not re.search(r'[\w가-힣]', key):
-            continue  # symbols only: arrows, checks, quotes
-        entry = {'text': text, 'section': item['section']}
-        if BANNED.search(text):
-            report.error('BANNED_WORD', f'원문에 없는 금지 표현: "{text}"', item['section'])
-        elif re.search(r'\d', key):
-            report.error('ADDED_NUMBER', f'원문에 없는 숫자가 들어간 글자: "{text}"', item['section'])
-        elif len(key) > 24:
-            report.error('ADDED_TEXT', f'원문에 없는 긴 문장: "{text}" (라벨은 24자 이하)', item['section'])
-        else:
-            report.added_text.append(entry)
     for rule in data['pseudo']:
         report.warn('PSEUDO_CONTENT', f'CSS content로 넣은 글자: {rule["selector"]} {{content: {rule["content"]}}} — 검사에서 빠지므로 HTML 글자로 바꾸세요.')
+    if not doc:
+        return
+    has_review = any(s.get('type') == 'review' for s in doc.get('sections', []))
+    nodes = [norm(item['text']) for item in data['texts']]
+    _, mask, starts = covered_mask(nodes, doc)
+    for item, node, start in zip(data['texts'], nodes, starts):
+        segments = list(uncovered_segments(node, start, mask))
+        whole = len(segments) == 1 and segments[0] == node
+        for segment in segments:
+            shown = item['text'].strip() if whole else segment
+            if STARS.match(segment):
+                if not has_review:
+                    report.error('ADDED_STARS', f'후기가 없는데 별 기호를 넣었습니다: {shown}', item['section'])
+                continue
+            if ORDINAL.match(segment) or QA.match(segment) or not re.search(r'[\w가-힣]', segment):
+                continue
+            claim_candidates(segment, item, report)
+            if re.search(r'\d', segment):
+                report.error('ADDED_NUMBER', f'원문에 없는 숫자가 들어간 글자: "{shown}"', item['section'])
+            elif len(segment) > MAX_LABEL_CHARS:
+                report.error('ADDED_TEXT', f'원문에 없는 긴 글자: "{shown}" (라벨은 {MAX_LABEL_CHARS}자 이하)', item['section'])
+            else:
+                report.added_text.append({'text': shown, 'section': item['section']})
 
 
 def coverage(data, doc, report):
@@ -285,6 +365,22 @@ def coverage(data, doc, report):
         if norm(text) not in seen and norm(text) not in page:
             seen.add(norm(text))
             report.warn('MISSING_TEXT', f'입력 문구가 페이지에 없습니다({label}): "{text[:60]}"')
+    present = {item['section'] for item in data['texts']} - {None}
+    if not present:
+        report.warn('NO_SECTION_MARKS', 'data-section 표시가 없어 구간별 누락과 문제 위치를 알 수 없습니다.')
+        return
+    for section in doc.get('sections', []):
+        if section.get('id') not in present:
+            report.warn('MISSING_SECTION', f'data-section="{section.get("id")}"({section.get("type")}) 구간이 페이지에 없습니다.')
+
+
+def layout_checks(data, report):
+    for item in data['texts']:
+        text = item['text'].strip()[:30]
+        if item['clipped']:
+            report.error('CLIPPED_TEXT', f'글자가 잘렸습니다(overflow·말줄임): "{text}"', item['section'])
+        if item['offscreen']:
+            report.error('OFFSCREEN_TEXT', f'글자가 페이지 밖으로 나갔습니다: "{text}"', item['section'])
 
 
 def font_checks(data, report):
@@ -330,7 +426,8 @@ def image_checks(data, doc, html_dir: Path, source_dir: Path, report):
         if src.startswith('data:'):
             report.error('DATA_IMAGE', 'data: 이미지는 쓸 수 없습니다(입력 사진만 사용).', image['section'])
             continue
-        path = Path(re.sub(r'^file://', '', src)).resolve() if src.startswith('file://') else (html_dir / src).resolve()
+        path = Path(re.sub(r'^file://', '', src)) if src.startswith('file://') else html_dir / src
+        path = path.resolve()
         if image['broken'] or not path.is_file():
             report.error('IMAGE_MISSING', f'사진을 불러오지 못했습니다: {src}', image['section'])
             continue
@@ -343,12 +440,17 @@ def image_checks(data, doc, html_dir: Path, source_dir: Path, report):
             report.error('IMAGE_FILTER', f'사진 색을 바꾸는 효과(filter/mix-blend-mode): {path.name}', image['section'])
         if image['opacity'] < 1:
             report.warn('IMAGE_OPACITY', f'사진이 반투명합니다({image["opacity"]}): {path.name}', image['section'])
+        natural, box = image.get('natural'), image.get('box')
+        if natural and box and image.get('fit') in ('fill', None) and all(natural) and all(box):
+            ratio = (box[0] / box[1]) / (natural[0] / natural[1])
+            if abs(ratio - 1) > 0.02:
+                report.error('IMAGE_STRETCHED', f'사진 비율이 {ratio:.2f}배로 늘어났습니다(object-fit 없이 크기 지정): {path.name}', image['section'])
     for digest, rel in allowed.items():
         if digest not in used:
             report.warn('IMAGE_UNUSED', f'쓰지 않은 입력 사진: {rel}')
 
 
-# --- main -----------------------------------------------------------------------------------------
+# --- render ---------------------------------------------------------------------------------------
 
 def screenshot(page, height, out: Path, split: int):
     chunk = 4000
@@ -357,8 +459,9 @@ def screenshot(page, height, out: Path, split: int):
         part = page.screenshot(full_page=True, type='png',
                                clip={'x': 0, 'y': top, 'width': PAGE_WIDTH, 'height': min(chunk, height - top)})
         canvas.paste(Image.open(io.BytesIO(part)).convert('RGB'), (0, top))
-    files = [out / 'page.jpg']
+    files = [out / 'page.jpg', out / 'page-mobile.jpg']
     canvas.save(files[0], quality=92, optimize=True)
+    canvas.resize((MOBILE_WIDTH, round(height * MOBILE_WIDTH / PAGE_WIDTH)), Image.LANCZOS).save(files[1], quality=90)
     if split:
         for index, top in enumerate(range(0, height, split), 1):
             name = out / f'page-{index:02d}.jpg'
@@ -367,31 +470,32 @@ def screenshot(page, height, out: Path, split: int):
     return files
 
 
-def main(argv=None):
-    parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
-    parser.add_argument('html', type=Path)
-    parser.add_argument('--source', type=Path, help='승인된 입력 JSON(draft.json / input.json). 없으면 원문 대조를 건너뜁니다.')
-    parser.add_argument('--out', type=Path, default=Path('out'))
-    parser.add_argument('--fonts-dir', type=Path, default=None)
-    parser.add_argument('--split', type=int, default=0, help='이 높이(px)마다 잘라 page-01.jpg…도 저장')
-    args = parser.parse_args(argv)
+def git_commit():
+    try:
+        result = subprocess.run(['git', 'rev-parse', 'HEAD'], cwd=Path(__file__).parent, capture_output=True, text=True, timeout=10)
+        return result.stdout.strip() or None
+    except (OSError, subprocess.SubprocessError):
+        return None
 
-    html_path = args.html.resolve()
+
+def run(html_path: Path, source: Path | None = None, out: Path = Path('out'), fonts_dir: Path | None = None, split: int = 0,
+        images_dir: Path | None = None) -> dict:
+    html_path = html_path.resolve()
     html = html_path.read_text(encoding='utf-8')
-    doc = json.loads(args.source.read_text(encoding='utf-8')) if args.source else None
-    source_dir = args.source.resolve().parent if args.source else html_path.parent
-    args.out.mkdir(parents=True, exist_ok=True)
+    doc = json.loads(source.read_text(encoding='utf-8')) if source else None
+    source_dir = Path(images_dir).resolve() if images_dir else (source.resolve().parent if source else html_path.parent)
+    out.mkdir(parents=True, exist_ok=True)
     report = Report()
     if doc is None:
         report.warn('NO_SOURCE', '--source가 없어 원문 대조·필수 정보·사진 출처 검사를 하지 않았습니다.')
 
     static_checks(html, report)
-    stage_fonts(html, html_path.parent, args.fonts_dir or find_fonts_dir())
+    stage_fonts(html, html_path.parent, fonts_dir or find_fonts_dir())
 
     blocked = []
     with sync_playwright() as p:
-        browser = p.chromium.launch(executable_path=chromium_executable(p.chromium.executable_path),
-                                    args=['--font-render-hinting=none'])
+        executable = chromium_executable(p.chromium.executable_path)
+        browser = p.chromium.launch(executable_path=executable, args=['--font-render-hinting=none'])
         page = browser.new_page(viewport={'width': PAGE_WIDTH, 'height': 1200}, device_scale_factor=1)
 
         def route(r):
@@ -405,31 +509,65 @@ def main(argv=None):
         page.evaluate('document.fonts.ready')
         page.wait_for_timeout(200)
         data = page.evaluate(COLLECT_JS)
-        files = screenshot(page, data['height'], args.out, args.split)
+        files = screenshot(page, data['height'], out, split)
+        chromium_version = browser.version
         browser.close()
 
     for url in blocked:
         report.error('NETWORK', f'외부 요청 차단: {url}')
     if data['width'] > PAGE_WIDTH:
         report.error('WIDTH', f'페이지 폭이 {data["width"]}px입니다(860px 초과, 가로 스크롤).')
-    report.info.update({'width': data['width'], 'height': data['height'], 'files': [str(f) for f in files]})
+    report.info.update({
+        'width': data['width'], 'height': data['height'], 'files': [str(f) for f in files],
+        'render_conditions': {
+            'render_py_sha256': sha(Path(__file__)), 'git_commit': git_commit(),
+            'chromium': chromium_version, 'chromium_path': executable,
+            'viewport_width': PAGE_WIDTH, 'device_scale_factor': 1, 'mobile_width': MOBILE_WIDTH,
+            'fonts_dir': str(fonts_dir or find_fonts_dir()), 'network': 'blocked',
+            'rendered_at': datetime.now(KST).isoformat(timespec='seconds'),
+        },
+        'html_sha256': sha(html_path), 'source_sha256': sha(source) if source else None,
+    })
     classify_text(data, doc, report)
     if doc:
         coverage(data, doc, report)
+    layout_checks(data, report)
     font_checks(data, report)
     contrast_checks(data, report)
     image_checks(data, doc, html_path.parent, source_dir, report)
 
     result = report.as_dict()
-    (args.out / 'check-report.json').write_text(json.dumps(result, ensure_ascii=False, indent=2), encoding='utf-8')
-    print(f'렌더링: {files[0]} ({PAGE_WIDTH}×{data["height"]}px)')
-    print(f'오류 {len(report.errors)}건, 경고 {len(report.warnings)}건, 덧붙인 라벨 {len(report.added_text)}개, 눈으로 확인 {len(report.visual_checks)}곳')
-    for e in report.errors:
+    (out / 'check-report.json').write_text(json.dumps(result, ensure_ascii=False, indent=2), encoding='utf-8')
+    return result
+
+
+def print_summary(result):
+    info = result['info']
+    print(f'렌더링: {info["files"][0]} ({PAGE_WIDTH}×{info["height"]}px)')
+    print(f'오류 {len(result["errors"])}건, 경고 {len(result["warnings"])}건, 덧붙인 라벨 {len(result["added_text"])}개, '
+          f'표현 검토 후보 {len(result["claim_candidates"])}건, 눈으로 확인 {len(result["visual_checks"])}곳')
+    for e in result['errors']:
         print(f'  [오류] {e["code"]} {e["section"] or ""} {e["message"]}')
-    for w in report.warnings:
+    for w in result['warnings']:
         print(f'  [경고] {w["code"]} {w["section"] or ""} {w["message"]}')
-    if report.added_text:
-        print('  덧붙인 라벨(사람 확인): ' + ', '.join(f'"{a["text"]}"' for a in report.added_text))
+    for c in result['claim_candidates']:
+        hint = ' (부정 문맥일 수 있음)' if c['negated_context'] else ''
+        print(f'  [검토 후보] {c["kind"]} "{c["word"]}" in "{c["text"][:40]}"{hint}')
+    if result['added_text']:
+        print('  덧붙인 라벨(사람 확인): ' + ', '.join(f'"{a["text"]}"' for a in result['added_text']))
+
+
+def main(argv=None):
+    parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    parser.add_argument('html', type=Path)
+    parser.add_argument('--source', type=Path, help='승인된 입력 JSON(draft.json / input.json). 없으면 원문 대조를 건너뜁니다.')
+    parser.add_argument('--out', type=Path, default=Path('out'))
+    parser.add_argument('--fonts-dir', type=Path, default=None)
+    parser.add_argument('--split', type=int, default=0, help='이 높이(px)마다 잘라 page-01.jpg…도 저장')
+    parser.add_argument('--images-dir', type=Path, help='입력 사진 폴더(기본: --source 파일이 있는 폴더)')
+    args = parser.parse_args(argv)
+    result = run(args.html, args.source, args.out, args.fonts_dir, args.split, args.images_dir)
+    print_summary(result)
     return 0 if result['ok'] else 1
 
 

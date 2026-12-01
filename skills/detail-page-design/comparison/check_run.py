@@ -1,0 +1,108 @@
+"""Verify a run's files are untouched and run the technical check on both page.raw.html and page.html.
+
+    python check_run.py --all            # every run and round not checked yet
+    python check_run.py --run-id r-abc123 [--force]
+
+Each attempt gets check/raw/ and check/fixed/ (page.jpg, page-mobile.jpg, check-report.json),
+rendered from copies in render/raw/ and render/fixed/ with the package images, under the fixed
+render conditions recorded in the report. A page.html that differs from what the allowed fixes give
+is "manual edit not recorded": it is reported and not rendered.
+"""
+import argparse
+import shutil
+import sys
+from collections import Counter
+from pathlib import Path
+
+from common import (PACKAGES, RUNS, apply_allowed_fixes, find_run, iter_runs, package_dir, package_images, read_json,
+                    render, sha_file, sha_text, write_json)
+
+
+def summary(report):
+    return {
+        'ok': report['ok'], 'errors': len(report['errors']),
+        'errors_by_code': dict(Counter(e['code'] for e in report['errors'])),
+        'warnings': len(report['warnings']), 'added_text': len(report['added_text']),
+        'claim_candidates': len(report['claim_candidates']), 'visual_checks': len(report['visual_checks']),
+        'height': report['info'].get('height'),
+    }
+
+
+def integrity(attempt_path: Path, record, image_names):
+    problems = []
+    if sha_file(attempt_path / 'response.md') != record['response_sha256']:
+        problems.append('response.md가 제출 후 바뀌었습니다.')
+    raw_path, page_path = attempt_path / 'page.raw.html', attempt_path / 'page.html'
+    if record['raw_sha256']:
+        raw = raw_path.read_text(encoding='utf-8')
+        if sha_text(raw) != record['raw_sha256']:
+            problems.append('page.raw.html이 제출 후 바뀌었습니다.')
+        expected, _ = apply_allowed_fixes(raw, image_names)
+        if not page_path.is_file() or page_path.read_text(encoding='utf-8') != expected:
+            problems.append('page.html에 기록되지 않은 수작업 변경이 있습니다(허용된 경로 수정 외).')
+    return problems
+
+
+def render_copy(html_file: Path, pkg: Path, stage: Path, out: Path):
+    shutil.rmtree(stage, ignore_errors=True)
+    stage.mkdir(parents=True)
+    shutil.copy2(html_file, stage / 'page.html')
+    for image in (pkg / 'images').iterdir():
+        shutil.copy2(image, stage / image.name)
+    shutil.rmtree(out, ignore_errors=True)
+    return render.run(stage / 'page.html', pkg / 'input.json', out, images_dir=pkg / 'images')
+
+
+def check_attempt(run_dir: Path, card, record, packages: Path, force=False):
+    path = run_dir / record['dir']
+    if record.get('check') and not force:
+        return False
+    pkg = package_dir(card['package'], packages)
+    problems = integrity(path, record, package_images(pkg))
+    result = {'integrity': problems, 'raw': None, 'fixed': None}
+    if record['raw_sha256']:
+        raw_report = render_copy(path / 'page.raw.html', pkg, path / 'render' / 'raw', path / 'check' / 'raw')
+        result['raw'] = summary(raw_report)
+        result['render_conditions'] = raw_report['info']['render_conditions']
+        if not problems:
+            result['fixed'] = summary(render_copy(path / 'page.html', pkg, path / 'render' / 'fixed', path / 'check' / 'fixed'))
+    record['check'] = result
+    return True
+
+
+def check(run_id=None, runs: Path = RUNS, packages: Path = PACKAGES, force=False):
+    targets = [(find_run(run_id, runs), None)] if run_id else [(d, None) for d, _ in iter_runs(runs)]
+    done = []
+    for run_dir, _ in targets:
+        card = read_json(run_dir / 'run-card.json')
+        changed = False
+        for round_no, data in sorted(card['rounds'].items()):
+            for record in data['attempts']:
+                if check_attempt(run_dir, card, record, packages, force):
+                    changed = True
+                    done.append((card['run_id'], round_no, record['n'], record['check']))
+        if changed:
+            write_json(run_dir / 'run-card.json', card)
+    return done
+
+
+def main(argv=None):
+    parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    group = parser.add_mutually_exclusive_group(required=True)
+    group.add_argument('--run-id')
+    group.add_argument('--all', action='store_true')
+    parser.add_argument('--force', action='store_true')
+    parser.add_argument('--runs', type=Path, default=RUNS)
+    parser.add_argument('--packages', type=Path, default=PACKAGES)
+    args = parser.parse_args(argv)
+    for run_id, round_no, n, result in check(args.run_id, args.runs, args.packages, args.force):
+        def short(s):
+            return '렌더링 없음' if not s else f'오류 {s["errors"]} {s["errors_by_code"] or ""} 검토 후보 {s["claim_candidates"]}'
+        print(f'{run_id} {round_no}라운드 시도 {n}: raw {short(result["raw"])} / 수정본 {short(result["fixed"])}')
+        for problem in result['integrity']:
+            print(f'  [무결성] {problem}')
+    return 0
+
+
+if __name__ == '__main__':
+    sys.exit(main())
