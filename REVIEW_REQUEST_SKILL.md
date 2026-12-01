@@ -33,7 +33,7 @@ cd ../skills/detail-page-design
 git -C ../.. status --porcelain=v1                          # 테스트 후 깨끗해야 함
 ```
 Windows는 `.venv\Scripts\python.exe`를 쓴다.
-- 작성 환경 결과: `28 passed`(Linux, Chromium 158). GEMINI 검수(`SKILL_REVIEW_GEMINI.md`) 반영 내역은 `SKILL_REVIEW_RESPONSE.md`에 있다. 독립 검수 원칙에 따라 **처음 검수하는 검수자는 두 파일을 읽지 않고** 검수한 뒤, 끝에 "이전 지적 재확인" 절을 덧붙여도 된다. 테스트는 실제 Chromium으로 렌더링하며, 실제 AI 서비스·네트워크는 호출하지 않는다(가상 답변 텍스트 사용).
+- 작성 환경 결과: `33 passed`(Linux, Chromium 158). GEMINI 검수(`SKILL_REVIEW_GEMINI.md`) 과 CODEX 검수 반영 내역은 `SKILL_REVIEW_RESPONSE.md`에 있다. 독립 검수 원칙에 따라 **처음 검수하는 검수자는 두 파일을 읽지 않고** 검수한 뒤, 끝에 "이전 지적 재확인" 절을 덧붙여도 된다. 테스트는 실제 Chromium으로 렌더링하며, 실제 AI 서비스·네트워크는 호출하지 않는다(가상 답변 텍스트 사용).
 - 가능하면 흐름 재현: `comparison/README.md`의 0~5단계를 **임시 폴더**(`--config`, `--runs`로 지정)에서 가상 답변으로 실행해 제출 → 검사 → 피드백 → 2라운드 → 평가 시트 → 보고서가 이어지는지 확인한다. 커밋된 `pilot-config.json`·`packages/`는 바꾸지 않는다.
 
 ## 4. 변경 파일
@@ -52,7 +52,7 @@ Windows는 `.venv\Scripts\python.exe`를 쓴다.
 | `comparison/report.py` | 라운드별 보고서(합산 점수 없음) |
 | `comparison/packages/{ventilation-box-v2,hand-cream-v2}/` | 고정 패키지(생성물, 수정 금지 대상). v1은 사용 전 폐기 |
 | `evals/*` | 가상 상품 3개(환기함·보틀·핸드크림) 입력과 스킬 테스트 케이스. 핸드크림 사진은 `make_images.py`(Pillow)로 그림 |
-| `tests/test_comparison.py`, `tests/test_review_fixes.py` | 자동 테스트 28개(후자는 GEMINI 검수 회귀 테스트) |
+| `tests/test_comparison.py`, `tests/test_review_fixes.py` | 자동 테스트 33개(후자는 GEMINI·CODEX 검수 회귀 테스트) |
 | `GEMINI.md`, `.gemini/commands/` | Gemini CLI에서 스킬·검수 요청을 쓰기 위한 설정(사용자 명령 `/detail-page:design`, `/review:skill`) |
 
 ## 5. 중점 확인 항목
