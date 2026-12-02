@@ -342,16 +342,20 @@ class Report:
                 'visual_checks': self.visual_checks, 'info': self.info}
 
 
+GLUE_PX = 1.5  # touching text; a word space at 22px or more is wider than this
+
+
 def glued(prev: dict, cur: dict) -> bool:
-    """Do two consecutive text nodes read as one word on the page (same line, next to each other)?
-    "<span>1</span><span>3개</span>" inline reads "13개"; a "01" badge set apart from "50 mL" does not."""
+    """Do two consecutive text nodes read as one word on the page (same line, touching)?
+    "<span>1</span><span>3개</span>" inline reads "13개" (gap about 0). A "01" badge set apart from "50 mL"
+    by any visible space, padding or gap does not, whatever the font sizes."""
     a, b = prev.get('last'), cur.get('first')
     if not a or not b:
         return True
     height = min(a[3] - a[1], b[3] - b[1])
     same_line = min(a[3], b[3]) - max(a[1], b[1]) > 0.5 * height
     gap = b[0] - a[2]
-    return same_line and -2 <= gap <= 0.35 * max(prev.get('size', 0), cur.get('size', 0))
+    return same_line and -2 <= gap <= max(GLUE_PX, 0.06 * min(prev.get('size', 0), cur.get('size', 0)))
 
 
 def joined(items):
@@ -390,15 +394,26 @@ def count_occurrences(text: str, source: str, seams=None) -> int:
     return sum(1 for _ in occurrences(text, source, seams))
 
 
+def crosses_gap(start: int, end: int, seams) -> bool:
+    """Does text[start:end] run across two separate elements (a seam that is not glued)?"""
+    return any(start < at < end and not is_glued for at, is_glued in (seams or {}).items())
+
+
 def consume_counts(text: str, keys, seams=None):
     """How often each key appears in text when longer keys take their characters first: "가상 사양" inside
-    the note "가상 사양이며 …" belongs to the note and does not count as the table cell."""
+    the note "가상 사양이며 …" belongs to the note and does not count as the table cell.
+    Matches inside one element (or glued inline pieces) are taken first, for all keys; only then may a key
+    match across separate elements. So the cells "상품" and "구성" are not swallowed by "상품 구성"."""
     taken = bytearray(len(text))
     counts = Counter()
-    for key in sorted(set(keys), key=len, reverse=True):
-        for index in occurrences(text, key, seams):
-            if not any(taken[index:index + len(key)]):
-                taken[index:index + len(key)] = b'\x01' * len(key)
+    ordered = sorted(set(keys), key=len, reverse=True)
+    for across in (False, True):
+        for key in ordered:
+            for index in occurrences(text, key, seams):
+                end = index + len(key)
+                if crosses_gap(index, end, seams) != across or any(taken[index:end]):
+                    continue
+                taken[index:end] = b'\x01' * len(key)
                 counts[key] += 1
     return counts
 
@@ -463,21 +478,29 @@ def negated(text: str, start: int) -> bool:
     return False
 
 
-def claim_candidates(segment, item, report):
-    """Claim words in text the designer added. Matched on the shown text (with spaces), and only words
-    whose spelling also lies in this added segment, so approved wording around it is never a candidate."""
-    text = item['text']
-    folded = segment.lower()
+def claim_candidates(item, covered):
+    """Claim words in text the designer added, once per element. Matched on the shown text (with spaces),
+    and a match counts only if none of its characters belongs to approved wording: covered[i] tells, for
+    the i-th non-space character of the element, whether it is part of a source string."""
+    text = unicodedata.normalize('NFC', item['text'])
+    index_of, count = [], 0  # shown-text offset -> index among non-space characters
+    for char in text:
+        index_of.append(count)
+        if not char.isspace():
+            count += 1
+    found = []
     for kind, words in CLAIM_WORDS.items():
         for word in words:
-            if norm(word).lower() not in folded:
-                continue
             for match in word_pattern(word).finditer(text):
-                report.claim_candidates.append({
+                chars = [index_of[i] for i in range(match.start(), match.end()) if not text[i].isspace()]
+                if any(i < len(covered) and covered[i] for i in chars):
+                    continue
+                found.append({
                     'kind': kind, 'word': match.group(0), 'text': text.strip(), 'section': item['section'],
                     'negated_context': negated(text, match.start()),
                     'verdict': None,  # filled by a person: 'claim' | 'not_claim'
                 })
+    return found
 
 
 def classify_text(data, doc, report):
@@ -497,6 +520,7 @@ def classify_text(data, doc, report):
     _, seams = joined(data['texts'])
     _, mask, starts = covered_mask(nodes, doc, seams)
     for item, node, start in zip(data['texts'], nodes, starts):
+        report.claim_candidates += claim_candidates(item, mask[start:start + len(node)])
         segments = list(uncovered_segments(node, start, mask))
         whole = len(segments) == 1 and segments[0] == node
         for segment in segments:
@@ -507,7 +531,6 @@ def classify_text(data, doc, report):
                 elif marked and item['section'] not in review_ids:
                     report.error('ADDED_STARS', f'후기 구간 밖의 별 기호: {shown}', item['section'])
                 continue
-            claim_candidates(segment, item, report)  # before the skips below: "%" alone is still a candidate
             # Order numbers and Q/A count only as an element of their own, never as a piece of a source string.
             if (whole and (ORDINAL.match(segment) or QA.match(segment))) or not re.search(r'[\w가-힣]', segment):
                 continue

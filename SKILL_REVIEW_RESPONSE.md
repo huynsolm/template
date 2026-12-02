@@ -124,3 +124,19 @@
 
 - 새 테스트 7개는 직전 코드(`ad30461`)에서 모두 실패하고 수정 후 통과한다. 전체 `48 passed`(Linux·Chromium 158).
 - `COMPARISON_PLAN.md` v0.6에 규칙 반영(요소 경계, 긴 문구 우선, 행 연결 경고, SVG 규칙, 피드백 조건).
+
+---
+
+# v3 반영 확인 검수 반영 — SKILL_REVIEW_GEMINI_V3_FIX.md(`a8bb501`), SKILL_REVIEW_CODEX_V3_FIX.md(`0b2113b`)
+
+두 보고서 모두 "조건부", Critical 0건, v3 지적 8건 해소 확인. 새 지적은 `scripts/render.py`만 고쳐 해소했고 고정 패키지 v3는 바뀌지 않았다(MANIFEST 해시 일치).
+
+| # | 지적 | 판단 | 반영 | 회귀 테스트 |
+|---|---|---|---|---|
+| CODEX #1 | 별도 셀 `상품`·`구성`이 긴 값 `상품 구성`에 먹혀 정상 사양표가 `MISSING_REQUIRED`(피드백에 들어갈 수 있음) | 맞음(v3 반영의 부작용) | `consume_counts`가 한 요소 안(또는 맞닿은 인라인 조각)의 일치를 모든 키에 대해 먼저 세고, 떨어진 요소에 걸친 일치는 그다음에만 센다. 한 셀 안을 `<em>`으로 나눈 원문은 계속 하나로 읽힘 | `test_separate_cells_are_not_taken_by_a_longer_value` |
+| GEMINI VF-1 ①②, CODEX #2 | 같은 요소의 승인 문구 속 단어가 후보로 새고, 미승인 구간이 둘이면 후보 중복 | 맞음 | 후보 검사를 요소마다 한 번 하고, 일치한 글자 중 하나라도 승인 문구에 속하면(정규화 위치로 대조) 후보에서 뺌 | `test_claim_candidates_come_only_from_added_characters` |
+| GEMINI VF-1 ③ | 점 없는 `No 1`이 후보에서 빠짐 | 맞음 | 사전 필터를 없애고 화면 글자에서 `No\.?\s*1`로 찾음 | 같은 테스트 |
+| GEMINI VF-2, CODEX #3 | 큰 숫자(64px) 옆 16px 간격 배지, 26px 옆 4px 간격 배지가 숫자와 이어진 것으로 오탐 | 맞음 | "붙어 있음"을 같은 줄에서 맞닿은 경우(간격 ≤ max(1.5px, 작은 글자 크기의 0.06배))로 좁힘. 맞닿은 `<span>1</span><span>3개</span>`는 계속 잡힘 | `test_order_badges_with_a_small_gap_are_separate`(4px·26px, 16px·64px), 기존 `test_separate_elements_do_not_join_numbers_but_glued_ones_do` |
+
+- 새 테스트 4건은 직전 코드(`2542b0d`)에서 모두 실패하고 수정 후 통과한다. 전체 `52 passed`(Linux·Chromium 158).
+- `COMPARISON_PLAN.md` v0.7에 규칙 반영.

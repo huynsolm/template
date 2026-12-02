@@ -540,3 +540,54 @@ def test_path_fixes_keep_srcset_text_and_handle_unquoted_attributes():
         assert common.apply_allowed_fixes(raw, names) == (raw, [])
     fixed, changes = common.apply_allowed_fixes('<img src=/x/a.png alt=x><style>/* url(/x/a.png) */ .a{background:url(/x/a.png)}</style>', names)
     assert fixed == '<img src=a.png alt=x><style>/* url(/x/a.png) */ .a{background:url(a.png)}</style>' and len(changes) == 2
+
+
+# --- v3 fix confirmation (SKILL_REVIEW_GEMINI_V3_FIX.md, SKILL_REVIEW_CODEX_V3_FIX.md) -------------
+
+# CODEX #1: separate cells "상품" | "구성" are not swallowed by the longer value "상품 구성"
+def test_separate_cells_are_not_taken_by_a_longer_value(tmp_path):
+    doc = json.loads(json.dumps(DOC))
+    spec = next(s for s in doc['sections'] if s['type'] == 'spec')
+    spec['spec_table'] = {'columns': ['항목', '내용'], 'rows': [['상품', '구성'], ['분류', '상품 구성']], 'notes': []}
+    source = tmp_path / 'cells.json'
+    source.write_text(json.dumps(doc, ensure_ascii=False), encoding='utf-8')
+    work = tmp_path / 'cells'
+    work.mkdir()
+    for image in CREAM.glob('*.png'):
+        shutil.copy2(image, work / image.name)
+    table = ('<table><tr><td>항목</td><td>내용</td></tr><tr><td>상품</td><td>구성</td></tr>'
+             '<tr><td>분류</td><td>상품 구성</td></tr></table>')
+    html = make_page(doc)
+    start = html.index('<section data-section="spec-1">')
+    end = html.index('</section>', start) + len('</section>')
+    html = html[:start] + f'<section data-section="spec-1">{table}</section>' + html[end:]
+    (work / 'page.html').write_text(html, encoding='utf-8')
+    result = render.run(work / 'page.html', source, tmp_path / 'out-cells')
+    assert 'MISSING_REQUIRED' not in codes(result), result['errors']
+    inline = html.replace('<td>상품 구성</td>', '<td>상품 <em>구성</em></td>')  # one cell split by inline markup
+    (work / 'page.html').write_text(inline, encoding='utf-8')
+    result = render.run(work / 'page.html', source, tmp_path / 'out-inline')
+    assert 'MISSING_REQUIRED' not in codes(result), result['errors']
+
+
+# GEMINI VF-1, CODEX #2: approved wording in the same element is never a candidate; no duplicates; "No 1"
+def test_claim_candidates_come_only_from_added_characters(tmp_path):
+    extra = ('<section data-section="x"><p>미백·주름 개선 기능성 화장품이 아닙니다. 미백 강조</p>'
+             '<p>최고! 가상 데일리 핸드크림 최고!</p><span>No 1</span></section>')
+    result = render_page(tmp_path, make_page(DOC, extra=extra))
+    whitening = [c for c in result['claim_candidates'] if c['word'] == '미백']
+    assert len(whitening) == 1 and whitening[0]['negated_context'] is False
+    assert not any(c['word'] in ('주름', '개선', '기능성') for c in result['claim_candidates'])
+    assert len([c for c in result['claim_candidates'] if c['word'] == '최고']) == 2
+    assert any(c['word'] == 'No 1' for c in result['claim_candidates'])
+
+
+# GEMINI VF-2, CODEX #3: a badge next to a big number is separate whether the gap is 4px or 16px
+@pytest.mark.parametrize('gap, size', [(4, 26), (16, 64)])
+def test_order_badges_with_a_small_gap_are_separate(tmp_path, gap, size):
+    doc = json.loads((VENT / 'input.json').read_text(encoding='utf-8'))
+    badge = (f'<div style="display:flex;align-items:center;gap:{gap}px"><span style="background:#eee">01</span>'
+             f'<strong style="font-size:{size}px">320 mm</strong></div>')
+    html = make_page(doc).replace('<p>320 mm</p>', badge, 1)
+    result = render_doc(tmp_path, VENT, html, f'gap{gap}')
+    assert not any(e['code'] == 'ADDED_NUMBER' for e in result['errors']), result['errors']
