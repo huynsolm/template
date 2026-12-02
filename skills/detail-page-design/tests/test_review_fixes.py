@@ -123,7 +123,7 @@ def test_tampered_raw_is_not_rendered_or_put_on_the_sheet(env):
     check_run.check(None, env['runs'], env['packages'])
     record = next(c for c in cards(env) if c['run_id'] == target)['rounds']['1']['attempts'][0]
     assert record['check']['integrity'] and record['check']['raw'] is None and record['check']['fixed'] is None
-    _, key_path, sheet = blind_sheet.make_sheet(1, env['tmp'] / 'blind' / 's', env['runs'], env['config'])
+    _, key_path, sheet = blind_sheet.make_sheet(1, env['tmp'] / 'blind' / 's', env['runs'], env['config'], env['packages'])
     key = json.loads(key_path.read_text(encoding='utf-8'))
     assert target not in {v['run_id'] for v in key['codes'].values()} and len(sheet['items']) == 2
     # missing files are reported, not a crash
@@ -228,7 +228,7 @@ def test_stars_verdicts_and_duplicate_ratings(env, tmp_path):
     check_run.check(None, env['runs'], env['packages'])
     attempt = common.find_run(cards(env)[0]['run_id'], env['runs']) / 'round-1'
     (attempt / 'claim-verdicts.json').write_text(json.dumps({'verdicts': [{'index': 0, 'verdict': 'not-claim'}]}), encoding='utf-8')
-    _, key_path, sheet = blind_sheet.make_sheet(1, env['tmp'] / 'blind' / 's', env['runs'], env['config'])
+    _, key_path, sheet = blind_sheet.make_sheet(1, env['tmp'] / 'blind' / 's', env['runs'], env['config'], env['packages'])
     files = []
     for n, stamp in enumerate(['2026-12-01T10:00:00Z', '2026-12-01T11:00:00Z']):
         data = {'sheet_id': sheet['sheet_id'], 'round': 1, 'rater': '사용자', 'complete': True, 'submitted_at': stamp,
@@ -298,3 +298,119 @@ def test_round2_rejects_hand_written_or_edited_feedback(env):
     run_submit(env, answer(make_page(env['doc'])), round_no=2, run_id=run_id)
     card = cards(env)[0]
     assert card['rounds']['2']['feedback_sha256'] == card['rounds']['1']['feedback']['sha256']
+
+
+# --- GEMINI re-review (SKILL_REVIEW_GEMINI_FIX.md) and remaining CODEX findings --------------------
+
+def vent_page_with_spec(spec_html):
+    doc = json.loads((VENT / 'input.json').read_text(encoding='utf-8'))
+    html = make_page(doc)
+    start = html.index('<section data-section="spec-1">')
+    end = html.index('</section>', start) + len('</section>')
+    return html[:start] + f'<section data-section="spec-1">{spec_html}</section>' + html[end:]
+
+
+# R-1 SP2 "공통 사양": a column with one value in every row may be shown once
+def test_common_spec_value_shown_once_is_accepted(tmp_path):
+    doc = json.loads((VENT / 'input.json').read_text(encoding='utf-8'))
+    table = next(s for s in doc['sections'] if s['type'] == 'spec')['spec_table']
+    assert len({row[2] for row in table['rows']}) == 1  # "구분" is the same in every row
+    rows = ''.join(f'<p>{a}</p><p>{b}</p>' for a, b, _ in table['rows'])
+    notes = ''.join(f'<p>{n}</p>' for n in table['notes'])
+    common_once = f'<p>공통 사양</p><p>{table["columns"][2]}</p><p>{table["rows"][0][2]}</p><p>{table["columns"][0]}</p><p>{table["columns"][1]}</p>{rows}{notes}'
+    result = render_doc(tmp_path, VENT, vent_page_with_spec(common_once), 'sp2')
+    assert 'MISSING_REQUIRED' not in codes(result), result['errors']
+    dropped = common_once.replace(f'<p>{table["rows"][1][1]}</p>', '', 1)  # a cell that differs per row
+    result = render_doc(tmp_path, VENT, vent_page_with_spec(dropped), 'sp2-drop')
+    assert any(e['code'] == 'MISSING_REQUIRED' and e['section'] == 'spec-1' for e in result['errors'])
+
+
+# R-2 a line with inline ```html``` is text, not a fence
+def test_inline_triple_backticks_are_not_a_fence():
+    text = '```html``` 형식으로 작성했습니다.\n\n```html\n<!doctype html><html><body>ok</body></html>\n```\n'
+    html, outcome, _ = common.extract_html(text)
+    assert outcome == 'ok' and html == '<!doctype html><html><body>ok</body></html>'
+
+
+# R-4 background opacity in contrast; stars only in the review section
+def test_background_opacity_and_stars_outside_reviews(tmp_path):
+    extra = ('<section data-section="x" style="background:#000;opacity:.2;color:#fff">'
+             '<p style="color:#fff">POINT</p></section>')
+    result = render_page(tmp_path, make_page(DOC, extra=extra))
+    assert any(e['code'] == 'CONTRAST' and 'POINT' in e['message'] for e in result['errors'])
+    doc = dict(DOC, sections=DOC['sections'] + [{'id': 'review-1', 'type': 'review', 'items': [
+        {'text': '가상 후기 문장입니다.', 'rating': 5, 'source': '테스트 작성자', 'permission_confirmed': True}]}])
+    source = tmp_path / 'review.json'
+    source.write_text(json.dumps(doc, ensure_ascii=False), encoding='utf-8')
+    work = tmp_path / 'stars-out'
+    work.mkdir()
+    for image in CREAM.glob('*.png'):
+        shutil.copy2(image, work / image.name)
+    (work / 'page.html').write_text(make_page(doc).replace('<section data-section="hero-1">', '<section data-section="hero-1"><span>★★★★★</span>'), encoding='utf-8')
+    result = render.run(work / 'page.html', source, tmp_path / 'out-stars')
+    assert any(e['code'] == 'ADDED_STARS' and '구간 밖' in e['message'] for e in result['errors'])
+
+
+# CODEX #4 page text that looks like an attribute is not rewritten; srcset is
+def test_path_fixes_touch_attributes_not_page_text():
+    raw = ('<p>예시: src="/example/cream-hero.png"</p>'
+           '<img src="/mnt/data/cream-hero.png" srcset="/x/cream-hero.png 1x, /x/cream-detail.png 2x">'
+           '<style>.a{background:url("/b/cream-texture.png")}</style>')
+    fixed, changes = common.apply_allowed_fixes(raw, ['cream-hero.png', 'cream-detail.png', 'cream-texture.png'])
+    assert '<p>예시: src="/example/cream-hero.png"</p>' in fixed
+    assert 'srcset="cream-hero.png 1x, cream-detail.png 2x"' in fixed and 'url("cream-texture.png")' in fixed
+    assert len(changes) == 4
+
+
+# CODEX #6 the submitted page's scripts never run
+def test_page_scripts_do_not_run(tmp_path):
+    html = make_page(DOC).replace('<body>', '<body onload="document.body.insertAdjacentHTML(\'beforeend\',\'<p>ONLOAD</p>\')">')
+    html = html.replace('</body>', "<script>document.write('<p>SCRIPT</p>')</script></body>")
+    result = render_page(tmp_path, html)
+    assert 'SCRIPT' in codes(result)
+    assert not any(a['text'] in ('ONLOAD', 'SCRIPT') for a in result['added_text'])
+    assert result['info']['render_conditions']['page_javascript'] == 'disabled'
+
+
+# CODEX #1, #5 a render failure is recorded per copy; changes after a check are caught before rating
+def test_render_failures_are_recorded_and_changed_results_are_not_rated(env, monkeypatch):
+    pilot.lock(env['config'])
+    for service in MODELS:
+        run_submit(env, answer(make_page(env['doc'])), service=service)
+    real_run = render.run
+
+    failures = []
+
+    def failing_raw(html, *args, **kwargs):  # the first raw copy cannot be opened
+        if html.parent.name == 'raw' and not failures:
+            failures.append(html)
+            raise SystemExit('페이지를 열지 못했습니다')
+        return real_run(html, *args, **kwargs)
+    monkeypatch.setattr(check_run.render, 'run', failing_raw)
+    check_run.check(None, env['runs'], env['packages'])
+    monkeypatch.setattr(check_run.render, 'run', real_run)
+    checks = [c['rounds']['1']['attempts'][0]['check'] for c in cards(env)]
+    failed = [c for c in checks if c['render_errors']]
+    assert len(failed) == 1 and 'raw' in failed[0]['render_errors'] and failed[0]['fixed'] is not None
+    assert all(c['fixed'] for c in checks)
+    # a rendered JPG replaced after the check: the run is re-checked or left off the sheet
+    target = cards(env)[1]
+    jpg = common.find_run(target['run_id'], env['runs']) / 'round-1' / 'check' / 'fixed' / 'page.jpg'
+    jpg.write_bytes(jpg.read_bytes() + b'x')
+    _, key_path, sheet = blind_sheet.make_sheet(1, env['tmp'] / 'blind' / 'after', env['runs'], env['config'], env['packages'])
+    key = json.loads(key_path.read_text(encoding='utf-8'))
+    assert target['run_id'] not in {v['run_id'] for v in key['codes'].values()}
+    assert check_run.check(None, env['runs'], env['packages'])  # check() notices the change and renders again
+
+
+# CODEX finding-table #2/#3: negation per sentence; vertical off-page text; sections must be marked
+def test_negation_sentence_offscreen_and_section_marks(tmp_path):
+    extra = ('<section data-section="x"><p>자극 없는 포장입니다. 미백 효과</p>'
+             '<p style="position:absolute;top:-400px">STEP</p></section>')
+    result = render_page(tmp_path, make_page(DOC, extra=extra))
+    whitening = [c for c in result['claim_candidates'] if c['word'] == '미백']
+    assert whitening and whitening[0]['negated_context'] is False
+    assert any(e['code'] == 'OFFSCREEN_TEXT' and 'STEP' in e['message'] for e in result['errors'])
+    unmarked = make_page(DOC).replace(' data-section="', ' data-x="')
+    result = render_page(tmp_path, unmarked, folder='unmarked')
+    assert 'NO_SECTION_MARKS' in codes(result)

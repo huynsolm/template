@@ -16,6 +16,9 @@ from common import CONFIG, MAX_ATTEMPTS, OUTCOMES, RETRYABLE, RUNS, attempt_dir,
 from blind_sheet import CRITERIA, USABILITY
 
 NO_DATA = '—'
+# Every render must agree on these; a second distinct combination is reported as a warning.
+CONDITION_KEYS = ('chromium', 'render_py_sha256', 'git_commit', 'viewport_width', 'device_scale_factor', 'mobile_width',
+                  'network', 'served_from', 'page_javascript', 'fonts_sha256')
 VERDICTS = {'claim', 'not_claim'}
 
 
@@ -143,9 +146,12 @@ def build_report(config_path: Path = CONFIG, runs: Path = RUNS, rating_files=(),
             for record in data['attempts']:
                 rc = (record.get('check') or {}).get('render_conditions')
                 if rc:
-                    conditions.add((rc['chromium'], rc['render_py_sha256'][:12], rc.get('git_commit') or '?'))
-    for chromium, render_sha, commit in sorted(conditions):
-        lines.append(f'- 렌더링: Chromium {chromium}, render.py {render_sha}, 커밋 {commit[:12]}')
+                    conditions.add(tuple(str(rc.get(key)) for key in CONDITION_KEYS))
+    for values in sorted(conditions):
+        rc = dict(zip(CONDITION_KEYS, values))
+        lines.append(f'- 렌더링: Chromium {rc["chromium"]}, render.py {rc["render_py_sha256"][:12]}, 커밋 {rc["git_commit"][:12]}, '
+                     f'폭 {rc["viewport_width"]}px·배율 {rc["device_scale_factor"]}, 네트워크 {rc["network"]}, 페이지 스크립트 {rc["page_javascript"]}, '
+                     f'글꼴 {rc["fonts_sha256"][:12]}')
     if len(conditions) > 1:
         lines.append('- **주의: 렌더링 조건이 실행마다 다릅니다.**')
 

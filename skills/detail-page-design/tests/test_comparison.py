@@ -107,7 +107,7 @@ def test_allowed_fixes_change_paths_only():
            '<img src="/mnt/data/cream-hero.png"><img src="cream-detail.png"><img src="other/unknown.png">'
            '<div style="background:url(\'sandbox:/mnt/data/cream-texture.png\')">글자</div>')
     fixed, changes = common.apply_allowed_fixes(raw, ['cream-hero.png', 'cream-detail.png', 'cream-texture.png'])
-    assert [c['type'] for c in changes] == ['IMAGE_PATH', 'IMAGE_PATH', 'FONT_PATH']
+    assert [c['type'] for c in changes] == ['FONT_PATH', 'IMAGE_PATH', 'IMAGE_PATH']  # document order
     assert 'src="cream-hero.png"' in fixed and "url('cream-texture.png')" in fixed
     assert 'href="fonts/pretendard/fonts.css"' in fixed and 'src="other/unknown.png"' in fixed
     assert fixed.replace('cream-hero.png', '').count('글자') == 1
@@ -269,7 +269,7 @@ def finished_runs(env):
 def test_blind_sheet_hides_services_and_keeps_the_key_outside(env):
     finished_runs(env)
     out = env['tmp'] / 'blind' / 'pilot-1-round-1'
-    out, key_path, sheet = blind_sheet.make_sheet(1, out, env['runs'], env['config'])
+    out, key_path, sheet = blind_sheet.make_sheet(1, out, env['runs'], env['config'], env['packages'])
     assert key_path.parent == out.parent and not key_path.is_relative_to(out)
     exposed = '\n'.join(p.name for p in out.rglob('*')) + (out / 'index.html').read_text(encoding='utf-8')
     for key, (model, _) in MODELS.items():
@@ -280,13 +280,13 @@ def test_blind_sheet_hides_services_and_keeps_the_key_outside(env):
     key = json.loads(key_path.read_text(encoding='utf-8'))
     assert {v['service'] for v in key['codes'].values()} == set(MODELS)
     with pytest.raises(SystemExit, match='덮어쓰지'):
-        blind_sheet.make_sheet(1, out, env['runs'], env['config'])
+        blind_sheet.make_sheet(1, out, env['runs'], env['config'], env['packages'])
 
 
 def test_report_keeps_checks_and_ratings_apart(env):
     finished_runs(env)
     out = env['tmp'] / 'blind' / 's1'
-    _, key_path, sheet = blind_sheet.make_sheet(1, out, env['runs'], env['config'])
+    _, key_path, sheet = blind_sheet.make_sheet(1, out, env['runs'], env['config'], env['packages'])
     ratings = {'sheet_id': sheet['sheet_id'], 'round': 1, 'rater': '사용자', 'complete': True,
                'ratings': [{'code': item['code'], 'package': item['package'], 'scores': {c[0]: 3 + i % 2 for c in blind_sheet.CRITERIA},
                             'rank': i + 1, 'usability': 'with_edits', 'comment': ''} for i, item in enumerate(sheet['items'])]}

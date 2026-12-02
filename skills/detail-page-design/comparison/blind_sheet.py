@@ -13,7 +13,8 @@ import shutil
 import sys
 from pathlib import Path
 
-from common import CONFIG, RETRYABLE, RUNS, attempt_dir, iter_runs, load_config, now, write_json
+from check_run import verify_attempt
+from common import CONFIG, PACKAGES, RETRYABLE, RUNS, attempt_dir, iter_runs, load_config, now, write_json
 
 CRITERIA = [
     ('hierarchy', '정보 위계', '첫 화면에서 상품과 핵심 가치가 3초 안에 읽히고 강약이 있다', '무엇을 파는지 첫 화면에서 알기 어렵다'),
@@ -28,7 +29,7 @@ CRITERIA = [
 USABILITY = [('as_is', '이대로 쓸 수 있다'), ('with_edits', '손보면 쓸 수 있다'), ('unusable', '못 쓴다')]
 
 
-def collect(round_no: int, runs: Path, config):
+def collect(round_no: int, runs: Path, config, packages: Path = PACKAGES):
     items = []
     for run_dir, card in iter_runs(runs):
         if card['pilot_id'] != config['pilot_id'] or str(round_no) not in card['rounds']:
@@ -37,9 +38,11 @@ def collect(round_no: int, runs: Path, config):
         if data['outcome'] in RETRYABLE:
             continue
         path = attempt_dir(run_dir, card, round_no)
-        check = data['attempts'][-1].get('check') or {}
-        if check.get('integrity'):
-            print(f'제외(무결성 문제): {card["run_id"]} {round_no}라운드 — ' + ' '.join(check['integrity']))
+        record = data['attempts'][-1]
+        check = record.get('check') or {}
+        problems = check.get('integrity') or (verify_attempt(run_dir, card, record, packages) if check else [])
+        if problems:  # recorded at check time, or files changed since the check
+            print(f'제외(무결성 문제): {card["run_id"]} {round_no}라운드 — ' + ' '.join(problems))
             continue
         for kind in ('fixed', 'raw'):  # rate the fixed page; fall back to raw when page.html could not be rendered
             jpg = path / 'check' / kind / 'page.jpg'
@@ -103,9 +106,9 @@ document.getElementById('save').onclick=()=>{
 """
 
 
-def make_sheet(round_no: int, out: Path, runs: Path = RUNS, config_path: Path = CONFIG):
+def make_sheet(round_no: int, out: Path, runs: Path = RUNS, config_path: Path = CONFIG, packages: Path = PACKAGES):
     config, _ = load_config(config_path)
-    items = collect(round_no, runs, config)
+    items = collect(round_no, runs, config, packages)
     if not items:
         raise SystemExit('평가할 렌더링 결과가 없습니다. check_run.py를 먼저 실행하세요.')
     if out.exists():
@@ -139,8 +142,9 @@ def main(argv=None):
     parser.add_argument('--out', type=Path, required=True)
     parser.add_argument('--runs', type=Path, default=RUNS)
     parser.add_argument('--config', type=Path, default=CONFIG)
+    parser.add_argument('--packages', type=Path, default=PACKAGES)
     args = parser.parse_args(argv)
-    out, key_path, sheet = make_sheet(args.round, args.out, args.runs, args.config)
+    out, key_path, sheet = make_sheet(args.round, args.out, args.runs, args.config, args.packages)
     print(f'평가 시트: {out / "index.html"} ({len(sheet["items"])}개, 상품 {", ".join(sheet["packages"])})')
     print(f'정답 키(평가 끝날 때까지 열지 마세요): {key_path}')
     return 0

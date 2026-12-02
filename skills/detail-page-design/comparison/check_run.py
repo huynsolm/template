@@ -62,30 +62,59 @@ def integrity(attempt_path: Path, record, image_names):
     return problems
 
 
+ASSETS = ('page.jpg', 'page-mobile.jpg', 'check-report.json')
+
+
 def render_copy(html_file: Path, pkg: Path, stage: Path, out: Path):
+    """Render one copy; a browser or page failure is returned as text, not raised, so the other copy
+    and the other attempts are still checked."""
     shutil.rmtree(stage, ignore_errors=True)
     stage.mkdir(parents=True)
     shutil.copyfile(html_file, stage / 'page.html')
     for image in (pkg / 'images').iterdir():
         shutil.copyfile(image, stage / image.name)
     shutil.rmtree(out, ignore_errors=True)
-    return render.run(stage / 'page.html', pkg / 'input.json', out, images_dir=pkg / 'images')
+    try:
+        return render.run(stage / 'page.html', pkg / 'input.json', out, images_dir=pkg / 'images'), None
+    except (Exception, SystemExit) as error:  # noqa: BLE001 — recorded as the attempt's render failure
+        return None, f'{type(error).__name__}: {error}'
+
+
+def asset_hashes(folder: Path):
+    return {name: sha_file(folder / name) for name in ASSETS if (folder / name).is_file()}
+
+
+def verify_attempt(run_dir: Path, card, record, packages: Path = PACKAGES):
+    """Everything recorded still matches the files: package, answer, extraction, page.html and the
+    rendered check results. Used before reusing a check and before a page goes on a rating sheet."""
+    pkg = package_dir(card['package'], packages)
+    path = run_dir / record['dir']
+    problems = package_problems(pkg, card) + integrity(path, record, package_images(pkg))
+    for kind, recorded in ((record.get('check') or {}).get('assets') or {}).items():
+        if asset_hashes(path / 'check' / kind) != recorded:
+            problems.append(f'검사 결과(check/{kind})가 검사 이후 바뀌었습니다.')
+    return problems
 
 
 def check_attempt(run_dir: Path, card, record, packages: Path, force=False):
     path = run_dir / record['dir']
     if record.get('check') and not force:
-        return False
+        if not record['check']['integrity'] and not verify_attempt(run_dir, card, record, packages):
+            return False  # unchanged since its check
     pkg = package_dir(card['package'], packages)
     problems = package_problems(pkg, card) + integrity(path, record, package_images(pkg))
-    result = {'integrity': problems, 'raw': None, 'fixed': None}
+    result = {'integrity': problems, 'raw': None, 'fixed': None, 'render_errors': {}, 'assets': {}}
     if problems:
         shutil.rmtree(path / 'check', ignore_errors=True)
     if record['raw_sha256'] and not problems:
-        raw_report = render_copy(path / 'page.raw.html', pkg, path / 'render' / 'raw', path / 'check' / 'raw')
-        result['raw'] = summary(raw_report)
-        result['render_conditions'] = raw_report['info']['render_conditions']
-        result['fixed'] = summary(render_copy(path / 'page.html', pkg, path / 'render' / 'fixed', path / 'check' / 'fixed'))
+        for kind, source in (('raw', 'page.raw.html'), ('fixed', 'page.html')):
+            report, error = render_copy(path / source, pkg, path / 'render' / kind, path / 'check' / kind)
+            if error:
+                result['render_errors'][kind] = error
+                continue
+            result[kind] = summary(report)
+            result['assets'][kind] = asset_hashes(path / 'check' / kind)
+            result.setdefault('render_conditions', report['info']['render_conditions'])
     record['check'] = result
     return True
 
@@ -119,6 +148,8 @@ def main(argv=None):
         def short(s):
             return '렌더링 없음' if not s else f'오류 {s["errors"]} {s["errors_by_code"] or ""} 검토 후보 {s["claim_candidates"]}'
         print(f'{run_id} {round_no}라운드 시도 {n}: raw {short(result["raw"])} / 수정본 {short(result["fixed"])}')
+        for kind, error in result.get('render_errors', {}).items():
+            print(f'  [렌더링 실패] {kind}: {error}')
         for problem in result['integrity']:
             print(f'  [무결성] {problem}')
     return 0

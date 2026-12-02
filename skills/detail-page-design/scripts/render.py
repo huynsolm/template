@@ -24,7 +24,7 @@ import threading
 import unicodedata
 from collections import Counter, defaultdict
 from datetime import datetime, timedelta, timezone
-from functools import partial
+from functools import lru_cache, partial
 from http.server import SimpleHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from urllib.parse import quote, unquote, urlparse
@@ -109,8 +109,14 @@ def required_items(doc: dict):
                 req += [('사양표', cell, sid) for row in section['rows'] for cell in row]
             table = section.get('spec_table')
             if table:
+                rows = table['rows']
+                # A column with the same value in every row may be shown once as "공통 사양" (input-format,
+                # section-patterns SP2): its value is then required once; every other cell once per row.
+                common = {i for i in range(len(table['columns']))
+                          if len(rows) > 1 and len({norm(row[i]) for row in rows}) == 1}
                 req += [('사양표 열', c, sid) for c in table['columns']]
-                req += [('사양표', cell, sid) for row in table['rows'] for cell in row]
+                req += [('사양표 공통 값', rows[0][i], sid) for i in sorted(common)]
+                req += [('사양표', cell, sid) for row in rows for i, cell in enumerate(row) if i not in common]
                 req += [('사양표 주석', n, sid) for n in table.get('notes', [])]
         elif kind == 'review':
             for item in section['items']:
@@ -171,6 +177,18 @@ def static_checks(html: str, report):
     for href in re.findall(r'<link\b[^>]*href\s*=\s*["\']([^"\']+)', html, re.I):
         if not re.fullmatch(rf'fonts/({"|".join(FONT_IDS)})/fonts\.css', href):
             report.error('LINK', f'허용되지 않은 link: {href} (fonts/<id>/fonts.css만 허용)')
+
+
+@lru_cache(maxsize=8)  # about a second per call; the library does not change while a check runs
+def fonts_hash(fonts_dir: Path | None) -> str | None:
+    """One hash over the allowed font folders of the library, so reports can tell renders used the same fonts."""
+    if not fonts_dir:
+        return None
+    digest = hashlib.sha256()
+    for font_id in FONT_IDS:
+        for path in sorted(p for p in (fonts_dir / font_id).rglob('*') if p.is_file()):
+            digest.update(f'{path.relative_to(fonts_dir).as_posix()}:{sha(path)}\n'.encode())
+    return digest.hexdigest()
 
 
 def stage_fonts(html: str, html_dir: Path, fonts_dir: Path | None):
@@ -236,7 +254,9 @@ COLLECT_JS = r"""
       const ar = a.getBoundingClientRect();
       for (const r of rects) if (r.left < ar.left - 1 || r.right > ar.right + 1 || r.top < ar.top - 1 || r.bottom > ar.bottom + 1) clipped = true;
     }
-    const offscreen = rects.some(r => r.left + window.scrollX < -1 || r.right + window.scrollX > pageWidth + 1);
+    const pageHeight = document.documentElement.scrollHeight;
+    const offscreen = rects.some(r => r.left + window.scrollX < -1 || r.right + window.scrollX > pageWidth + 1 ||
+                                      r.top + window.scrollY < -1 || r.bottom + window.scrollY > pageHeight + 1);
     const r = rects[0];
     const cx = r.left + Math.min(r.width/2, 6), cy = r.top + r.height/2;
     const s = getComputedStyle(el);
@@ -245,7 +265,8 @@ COLLECT_JS = r"""
       if (['IMG','VIDEO','CANVAS','SVG','PICTURE'].includes(under.tagName.toUpperCase()) && under !== el) { uncertain = true; break; }
       const us = getComputedStyle(under);
       if (us.backgroundImage !== 'none') { uncertain = true; break; }
-      const c = parse(us.backgroundColor); if (c && c[3] > 0) { layers.push(c); if (c[3] >= 1) break; }
+      const c = parse(us.backgroundColor); c[3] *= opacityOf(under);
+      if (c[3] > 0) { layers.push(c); if (c[3] >= 1) break; }
     }
     if (!uncertain) { bg = [255,255,255,1]; for (const c of layers.reverse()) bg = blend(c, bg); }
     let fg = parse(s.color); fg[3] *= opacityOf(el); if (bg && fg[3] < 1) fg = blend(fg, bg);
@@ -373,12 +394,20 @@ def uncovered_segments(node, start, mask):
         yield segment
 
 
+def negated(text: str, word: str) -> bool:
+    """Is there a negation in the same sentence as the word (not just anywhere in the element)?"""
+    for sentence in re.split(r'(?<=[.!?。])\s+|\n', text):
+        if norm(word).lower() in norm(sentence).lower() and NEGATION.search(sentence):
+            return True
+    return False
+
+
 def claim_candidates(segment, item, report):
     for kind, pattern in CLAIM_KINDS.items():
         for match in re.finditer(pattern, segment, re.I):
             report.claim_candidates.append({
                 'kind': kind, 'word': match.group(0), 'text': item['text'].strip(), 'section': item['section'],
-                'negated_context': bool(NEGATION.search(item['text'])),
+                'negated_context': negated(item['text'], match.group(0)),
                 'verdict': None,  # filled by a person: 'claim' | 'not_claim'
             })
 
@@ -389,6 +418,8 @@ def classify_text(data, doc, report):
     if not doc:
         return
     ratings = {item['rating'] for s in doc.get('sections', []) if s.get('type') == 'review' for item in s['items']}
+    review_ids = {s.get('id') for s in doc.get('sections', []) if s.get('type') == 'review'}
+    marked = any(item['section'] for item in data['texts'])
     nodes = [norm(item['text']) for item in data['texts']]
     _, mask, starts = covered_mask(nodes, doc)
     for item, node, start in zip(data['texts'], nodes, starts):
@@ -399,6 +430,8 @@ def classify_text(data, doc, report):
             if STARS.match(segment):
                 if segment.count('★') not in ratings:
                     report.error('ADDED_STARS', f'후기 rating과 맞지 않는 별 기호: {shown}', item['section'])
+                elif marked and item['section'] not in review_ids:
+                    report.error('ADDED_STARS', f'후기 구간 밖의 별 기호: {shown}', item['section'])
                 continue
             claim_candidates(segment, item, report)  # before the skips below: "%" alone is still a candidate
             # Order numbers and Q/A count only as an element of their own, never as a piece of a source string.
@@ -442,7 +475,9 @@ def coverage(data, doc, report):
             else:
                 report.error('MISSING_TEXT', message)
     if not present:
-        report.warn('NO_SECTION_MARKS', 'data-section 표시가 없어 구간별 누락과 문제 위치를 알 수 없습니다.')
+        # Without marks, spec rows and notices cannot be checked in their own section: an error, as the
+        # instructions require data-section on every section.
+        report.error('NO_SECTION_MARKS', 'data-section 표시가 없어 사양표·구매 안내 위치와 구간별 누락을 확인할 수 없습니다. 각 섹션에 data-section="<id>"를 붙이세요.')
         return
     for section in doc.get('sections', []):
         if section.get('id') not in present:
@@ -595,7 +630,11 @@ def run(html_path: Path, source: Path | None = None, out: Path = Path('out'), fo
         with sync_playwright() as p:
             executable = chromium_executable(p.chromium.executable_path)
             browser = p.chromium.launch(executable_path=executable, args=['--font-render-hinting=none', '--no-proxy-server'])
-            page = browser.new_page(viewport={'width': PAGE_WIDTH, 'height': 1200}, device_scale_factor=1)
+            # The submitted page's own scripts never run (inline <script>, onload=...): only the checker's
+            # evaluate() calls do. A <script> is still reported as an error by the static check.
+            context = browser.new_context(viewport={'width': PAGE_WIDTH, 'height': 1200}, device_scale_factor=1,
+                                          java_script_enabled=False)
+            page = context.new_page()
 
             def route(r):
                 if r.request.url.startswith((base_url, 'data:')):
@@ -628,6 +667,8 @@ def run(html_path: Path, source: Path | None = None, out: Path = Path('out'), fo
             'chromium': chromium_version, 'chromium_path': executable,
             'viewport_width': PAGE_WIDTH, 'device_scale_factor': 1, 'mobile_width': MOBILE_WIDTH,
             'fonts_dir': str(fonts_dir or find_fonts_dir()), 'network': 'blocked', 'served_from': 'http://127.0.0.1 (loopback, page folder only)',
+            'page_javascript': 'disabled',
+            'fonts_sha256': fonts_hash(fonts_dir or find_fonts_dir()),
             'rendered_at': datetime.now(KST).isoformat(timespec='seconds'),
         },
         'html_sha256': sha(html_path), 'source_sha256': sha(source) if source else None,

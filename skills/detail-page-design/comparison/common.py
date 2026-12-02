@@ -68,7 +68,9 @@ def new_run_id(existing) -> str:
 
 # --- HTML extraction ------------------------------------------------------------------------------
 
-OPEN_FENCE = re.compile(r'^[ \t]*(`{3,}|~{3,})[ \t]*([\w+-]*)[^\n]*$')
+# CommonMark: the info string of a backtick fence may not contain a backtick, so a line such as
+# "```html``` 형식으로 작성했습니다" is text, not an opening fence.
+OPEN_FENCE = re.compile(r'^[ \t]*(?:(`{3,})[ \t]*([\w+-]*)[^`\n]*|(~{3,})[ \t]*([\w+-]*)[^\n]*)$')
 HTML_START = re.compile(r'\s*<(!doctype|html|head|body|style|section|div|main|header)', re.I)
 
 
@@ -82,7 +84,8 @@ def code_blocks(text: str):
         if not opened:
             i += 1
             continue
-        fence, lang = opened.group(1), opened.group(2).lower()
+        fence = opened.group(1) or opened.group(3)
+        lang = (opened.group(2) if opened.group(1) else opened.group(4)).lower()
         body, i, closed = [], i + 1, False
         while i < len(lines):
             if re.match(rf'^[ \t]*{re.escape(fence[0])}{{{len(fence)},}}[ \t]*$', lines[i]):
@@ -135,37 +138,74 @@ REMOTE = re.compile(r'^(?:[a-z][a-z0-9+.-]*:)?//|^(?:https?|data|blob):', re.I)
 def apply_allowed_fixes(raw: str, image_names):
     """Deterministic: the same raw HTML always gives the same page.html and change list.
 
-    Only local paths are touched: remote (http, https, //), data: and blob: values stay as they are,
-    so their errors remain visible, and nothing inside <!-- comments --> is changed.
+    Only real resource references are touched: src / srcset / SVG <image href> / stylesheet <link href>
+    attributes inside tags, and url(...) in <style> blocks and style="..." attributes. Text on the page
+    (even text that looks like src="..."), HTML comments, remote (http, https, //), data: and blob:
+    values are left byte for byte, so their errors stay visible.
     """
     changes = []
     names = set(image_names)
 
-    def image(match):
-        prefix, value, suffix = match.group(1), match.group(2), match.group(3)
+    def image_value(value):
         if REMOTE.match(value.strip()):
-            return match.group(0)
-        base = re.split(r'[/\\]', value.split('?')[0])[-1]
+            return value
+        base = re.split(r'[/\\]', value.split('?')[0].split('#')[0])[-1]
         if base in names and value != base:
             changes.append({'type': 'IMAGE_PATH', 'before': value, 'after': base, 'reason': ALLOWED_FIXES['IMAGE_PATH']})
-            return prefix + base + suffix
-        return match.group(0)
+            return base
+        return value
 
-    def font(match):
-        prefix, value, suffix = match.groups()
+    def font_value(value):
         if REMOTE.match(value.strip()):
-            return match.group(0)
+            return value
         found = re.search(rf'({"|".join(render.FONT_IDS)})/fonts\.css$', value)
         target = f'fonts/{found.group(1)}/fonts.css' if found else None
         if target and value != target:
             changes.append({'type': 'FONT_PATH', 'before': value, 'after': target, 'reason': ALLOWED_FIXES['FONT_PATH']})
-            return prefix + target + suffix
-        return match.group(0)
+            return target
+        return value
+
+    def css_urls(css):
+        return re.sub(r'(url\(\s*["\']?)([^"\')]+)(["\']?\s*\))',
+                      lambda m: m.group(1) + image_value(m.group(2)) + m.group(3), css, flags=re.I)
+
+    def srcset(value):
+        parts = []
+        for candidate in value.split(','):
+            bits = candidate.strip().split(None, 1)
+            if bits:
+                bits[0] = image_value(bits[0])
+            parts.append(' '.join(bits))
+        return ', '.join(parts)
+
+    def tag(token):
+        name = re.match(r'<\s*([a-zA-Z][\w:-]*)', token).group(1).lower()
+
+        def attribute(m):
+            prefix, attr, quote, value = m.group(1), m.group(2).lower(), m.group(3), m.group(4)
+            if attr == 'src':
+                value = image_value(value)
+            elif attr == 'srcset':
+                value = srcset(value)
+            elif attr in ('href', 'xlink:href') and name == 'image':
+                value = image_value(value)
+            elif attr == 'href' and name == 'link':
+                value = font_value(value)
+            elif attr == 'style':
+                value = css_urls(value)
+            return f'{prefix}{quote}{value}{quote}'
+
+        return re.sub(r'(\s(src|srcset|href|xlink:href|style)\s*=\s*)(["\'])(.*?)\3', attribute, token, flags=re.I | re.S)
 
     def fix(part):
-        part = re.sub(r'(\bsrc\s*=\s*["\'])([^"\']+)(["\'])', image, part, flags=re.I)
-        part = re.sub(r'(url\(\s*["\']?)([^"\')]+)(["\']?\s*\))', image, part, flags=re.I)
-        return re.sub(r'(<link\b[^>]*href\s*=\s*["\'])([^"\']+)(["\'])', font, part, flags=re.I)
+        out, pos = [], 0
+        for m in re.finditer(r'<style\b[^>]*>.*?</style\s*>|<[a-zA-Z][^<>]*>', part, flags=re.I | re.S):
+            out.append(part[pos:m.start()])
+            token = m.group(0)
+            out.append(css_urls(token) if token[:6].lower() == '<style' else tag(token))
+            pos = m.end()
+        out.append(part[pos:])
+        return ''.join(out)
 
     pieces = re.split(r'(<!--.*?-->)', raw, flags=re.S)
     fixed = ''.join(piece if piece.startswith('<!--') else fix(piece) for piece in pieces)

@@ -63,3 +63,36 @@
 
 - 새 테스트 5개 중 4개(대조군 제외)는 수정 전 코드(`f510046`)에서 실패하고 수정 후 통과한다. 전체 `33 passed`(Linux·Chromium 158).
 - `file://`를 막는 관리형 브라우저 환경 자체는 이 환경에서 재현할 수 없어, 렌더링이 `file://`에 의존하지 않는다는 점(로드 주소·차단)으로 검증했다. CODEX 환경에서 다시 확인이 필요하다.
+
+---
+
+# 재검수 반영 — SKILL_REVIEW_GEMINI_FIX.md(`552b4d6`), SKILL_REVIEW_CODEX.md 원문(`aff14a0`)
+
+| # | 지적 | 판단 | 반영 | 회귀 테스트 |
+|---|---|---|---|---|
+| GEMINI R-1 | SP2 "공통 사양"을 한 번만 보이면 `MISSING_REQUIRED` 오탐(환기함 v2에서 재현) | 맞음(직전 #7 수정의 회귀) | 행이 둘 이상이고 모든 행 값이 같은 열은 그 값을 한 번만 요구. 달라지는 칸은 행마다 그대로 요구 | `test_common_spec_value_shown_once_is_accepted`(달라지는 칸을 빼면 여전히 오류인 것도 확인) |
+| GEMINI R-2 | 줄 맨 앞 인라인 ```` ```html``` ````를 여는 펜스로 오인 | 맞음 | CommonMark대로 백틱 펜스의 정보 문자열에 백틱 금지 | `test_inline_triple_backticks_are_not_a_fence` |
+| GEMINI R-3 | 요청서·`submit.py` 예시 표기 드리프트 | 맞음 | 요청서의 계획 버전·`content` 규칙·줄 번호를 함수 이름 참조로 교체, `submit.py` 예시를 v2로 | — |
+| GEMINI R-4 | ① 배경 요소 opacity ② 후기 구간 밖 별 ③ 렌더링 조건 비교 항목 | 맞음 | ① 배경 레이어에도 조상 opacity 곱함 ② data-section이 있으면 후기 구간 밖 별은 오류 ③ 폭·배율·축소 폭·네트워크·제공 방식·페이지 스크립트·글꼴 라이브러리 해시까지 비교 | `test_background_opacity_and_stars_outside_reviews` |
+| CODEX #1 | `file://` 차단(직전 커밋에서 해소) + 렌더링 실패가 흐름 전체를 멈춤 | 맞음 | 렌더링 실패를 시도·사본별 `render_errors`로 기록하고 다른 사본·시도는 계속 | `test_render_failures_are_recorded_and_changed_results_are_not_rated` |
+| CODEX #2 | `3개`→`13개`(직전 해소) + 구간 표시를 모두 빼면 위치 검사가 경고뿐 | 맞음 | `data-section` 표시가 없으면 `NO_SECTION_MARKS` 오류 | `test_negation_sentence_offscreen_and_section_marks` |
+| CODEX #3 | 수기 피드백(직전 해소) | — | 재시도마다 해시 재검증도 이미 수행(2라운드 제출 시마다 확인) | `test_round2_rejects_hand_written_or_edited_feedback` |
+| CODEX #4 | 본문 예문의 `src="…"`까지 경로 보정, `srcset` 미처리 | 맞음 | 경로 보정을 태그 속성(`src`, `srcset`, SVG `<image href>`, 글꼴 `<link href>`)과 `<style>`·`style` 속성의 `url()`로 한정. 페이지 글자는 바이트 그대로 | `test_path_fixes_touch_attributes_not_page_text` |
+| CODEX #5 | 검사 후 바뀐 입력·JPG가 재검사·평가에 반영될 수 있음 | 맞음 | 검사 결과 파일(JPG·축소본·보고서) 해시를 기록. `check`는 기록된 검사를 재사용하기 전에 전체 대조하고 다르면 다시 검사. 평가 시트는 올리기 직전에 대조해 다르면 제외 | 같은 테스트 |
+| CODEX #6 | `<script>`를 오류로 적고도 페이지 스크립트가 실행됨 | 맞음 | 렌더링 브라우저 컨텍스트에서 JavaScript를 끔(인라인 `<script>`, `onload` 등 실행 안 됨). 검사용 수집 코드만 실행. 렌더링 조건에 `page_javascript: disabled` | `test_page_scripts_do_not_run` |
+| CODEX 항목 2 | 부정 표시가 같은 요소의 다른 문장 부정어에 붙음 | 맞음 | 후보 단어가 있는 문장 안에서만 부정어를 봄 | `test_negation_sentence_offscreen_and_section_marks` |
+| CODEX 항목 3 | 세로로 페이지 밖에 놓인 글자 미검출 | 맞음 | 위·아래로 페이지 밖에 나간 글자도 `OFFSCREEN_TEXT` | 같은 테스트 |
+| CODEX #7 | 완성 문서 두 개를 이어 붙여 `ok` | 계획 규칙대로 동작 | 실험 조건 변경 제안(아래)으로 사용자 결정 대기 | — |
+
+- 이번 회차 새 테스트 7개는 직전 코드(`4f29f2e`)에서 모두 실패하고 수정 후 통과한다. 전체 `40 passed`(Linux·Chromium 158).
+- `COMPARISON_PLAN.md` v0.4, `comparison/README.md` 절차(표현 판정을 블라인드 평가 뒤로) 반영.
+
+## 실험 조건 결정 현황 (2026-12-02)
+| 제안 | Antigravity(GEMINI) 의견 | CODEX 의견 | 반영 |
+|---|---|---|---|
+| G#1 표현 검토 단어 추가 | 채택, v3 | 보류(파일럿 결과 보고 결정), v2 유지 | **사용자 결정 대기** — 의견이 갈림 |
+| G#2 표현 판정을 블라인드 평가 뒤로 | 채택 | 채택 | **반영**(README·계획 §8-2) |
+| G#3 SVG·alt·그림자 지시 명시 | 채택(portable-v1.1), v3 | 보류, v2 유지 | **사용자 결정 대기** — 의견이 갈림 |
+| G#4 피드백 30건 배분 | 보류 | `feedback-v1` 유지 | 보류 |
+| G#5 상품별 보고서 표 | 보류 | 본 실험 확대 시 | 보류 |
+| C#1 완성 문서가 여러 개인 답변의 처리 | — | 다음 버전에서 검토 | **사용자 결정 대기** |

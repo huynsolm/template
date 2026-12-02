@@ -12,7 +12,7 @@
 ## 1. 요청
 - 저장소·브랜치: `huynsolm/template`, **`claude/charming-hypatia-ahzpc7`** (M9 작업 브랜치 `ccr-f9c07036-vgvm5j`와 다름. 이 브랜치는 M9 커밋 `7e2ce7d` 위에서 시작)
 - 범위: `7e2ce7d..HEAD` — `skills/detail-page-design/` 아래 새 파일, Gemini CLI 설정(`GEMINI.md`, `.gemini/commands/`), 이 문서. **`detail-page-auto/`(앱)는 바뀌지 않았다**(`git diff 7e2ce7d..HEAD -- detail-page-auto`가 비어 있어야 함).
-- 기준 문서: `skills/detail-page-design/COMPARISON_PLAN.md`(v0.2), `skills/detail-page-design/SKILL.md`, `AGENTS.md`(적용 가능한 규칙)
+- 기준 문서: `skills/detail-page-design/COMPARISON_PLAN.md`(최신판, 맨 위 버전 표기 확인), `skills/detail-page-design/SKILL.md`, `AGENTS.md`(적용 가능한 규칙)
 - 산출물: `SKILL_REVIEW_<검수자>.md`(한국어, 예: `SKILL_REVIEW_CODEX.md`, `SKILL_REVIEW_GEMINI.md`) **한 파일만** 커밋·푸시. 코드·테스트·다른 문서는 수정하지 않는다. 푸시 권한이 없으면 보고서 전문을 답변으로 낸다.
 
 ## 2. 배경 (사용자 결정)
@@ -33,7 +33,7 @@ cd ../skills/detail-page-design
 git -C ../.. status --porcelain=v1                          # 테스트 후 깨끗해야 함
 ```
 Windows는 `.venv\Scripts\python.exe`를 쓴다.
-- 작성 환경 결과: `33 passed`(Linux, Chromium 158). GEMINI 검수(`SKILL_REVIEW_GEMINI.md`) 과 CODEX 검수 반영 내역은 `SKILL_REVIEW_RESPONSE.md`에 있다. 독립 검수 원칙에 따라 **처음 검수하는 검수자는 두 파일을 읽지 않고** 검수한 뒤, 끝에 "이전 지적 재확인" 절을 덧붙여도 된다. 테스트는 실제 Chromium으로 렌더링하며, 실제 AI 서비스·네트워크는 호출하지 않는다(가상 답변 텍스트 사용).
+- 작성 환경 결과: `40 passed`(Linux, Chromium 158). GEMINI 검수(`SKILL_REVIEW_GEMINI.md`) 과 CODEX 검수 반영 내역은 `SKILL_REVIEW_RESPONSE.md`에 있다. 독립 검수 원칙에 따라 **처음 검수하는 검수자는 두 파일을 읽지 않고** 검수한 뒤, 끝에 "이전 지적 재확인" 절을 덧붙여도 된다. 테스트는 실제 Chromium으로 렌더링하며, 실제 AI 서비스·네트워크는 호출하지 않는다(가상 답변 텍스트 사용).
 - 가능하면 흐름 재현: `comparison/README.md`의 0~5단계를 **임시 폴더**(`--config`, `--runs`로 지정)에서 가상 답변으로 실행해 제출 → 검사 → 피드백 → 2라운드 → 평가 시트 → 보고서가 이어지는지 확인한다. 커밋된 `pilot-config.json`·`packages/`는 바꾸지 않는다.
 
 ## 4. 변경 파일
@@ -52,26 +52,26 @@ Windows는 `.venv\Scripts\python.exe`를 쓴다.
 | `comparison/report.py` | 라운드별 보고서(합산 점수 없음) |
 | `comparison/packages/{ventilation-box-v2,hand-cream-v2}/` | 고정 패키지(생성물, 수정 금지 대상). v1은 사용 전 폐기 |
 | `evals/*` | 가상 상품 3개(환기함·보틀·핸드크림) 입력과 스킬 테스트 케이스. 핸드크림 사진은 `make_images.py`(Pillow)로 그림 |
-| `tests/test_comparison.py`, `tests/test_review_fixes.py` | 자동 테스트 33개(후자는 GEMINI·CODEX 검수 회귀 테스트) |
+| `tests/test_comparison.py`, `tests/test_review_fixes.py` | 자동 테스트 40개(후자는 GEMINI·CODEX 검수 회귀 테스트) |
 | `GEMINI.md`, `.gemini/commands/` | Gemini CLI에서 스킬·검수 요청을 쓰기 위한 설정(사용자 명령 `/detail-page:design`, `/review:skill`) |
 
 ## 5. 중점 확인 항목
-1. **문구 불변 검사의 정확성** (`render.py:277 covered_mask`, `:325 classify_text`)
+1. **문구 불변 검사의 정확성** (`render.py`의 `covered_mask`, `classify_text`, `coverage`)
    - 원문 문자열 전체가 나타난 위치만 원문으로 인정하고, 나머지 글자를 덧붙인 글자로 분류하는가. 원문을 바꾸거나 줄인 경우가 빠짐없이 오류(`ADDED_TEXT`/`ADDED_NUMBER`) 또는 `MISSING_REQUIRED`/`MISSING_TEXT`로 잡히는가.
-   - 놓칠 수 있는 경우를 찾아 달라: 예) 원문 짧은 값(`3개`)을 장식으로 반복, 원문 순서를 바꿔 의미가 달라지는 배치, CSS `text-transform`·`::before`(경고만), 사진 속 글자(검사 불가).
-2. **표현 검토 후보** (`render.py:315`) — 오류가 아니라 후보로만 표시, 부정 문맥 표시, 승인 원문은 제외. 오탐·누락 사례, 단어 목록의 적절성.
-3. **레이아웃 검사** (`render.py:377 layout_checks`, `:421 image_checks`) — 잘림·페이지 밖·사진 늘어남·입력 외 사진·필터 판정의 오탐/누락. 대비는 글자 한 점의 배경으로 계산하고 사진·그라데이션 위는 "눈으로 확인"으로 넘기는 방식의 한계.
-4. **추출과 허용 수정** (`common.py:74 extract_html`, `:101 apply_allowed_fixes`)
+   - 놓칠 수 있는 경우를 찾아 달라: 예) 원문 짧은 값(`3개`)을 장식으로 반복, 원문 순서를 바꿔 의미가 달라지는 배치, CSS `text-transform`, CSS `content`(현재 오류), 사진 속 글자(검사 불가).
+2. **표현 검토 후보** (`render.py`의 `claim_candidates`, `negated`) — 오류가 아니라 후보로만 표시, 부정 문맥 표시, 승인 원문은 제외. 오탐·누락 사례, 단어 목록의 적절성.
+3. **레이아웃 검사** (`render.py`의 `layout_checks`, `image_checks`, `COLLECT_JS`) — 잘림·페이지 밖·사진 늘어남·입력 외 사진·필터 판정의 오탐/누락. 대비는 글자 한 점의 배경으로 계산하고 사진·그라데이션 위는 "눈으로 확인"으로 넘기는 방식의 한계.
+4. **추출과 허용 수정** (`common.py`의 `code_blocks`, `extract_html`, `apply_allowed_fixes`)
    - 여러 코드 블록 이어 붙이기, html 표시 없는 블록 포함 조건, 잘림 판정이 계획 6절·5절과 맞는가. 설명용 짧은 코드 조각이 섞여 들어갈 위험.
    - 허용 수정이 사진·글꼴 경로 두 가지로만 한정되는가(`srcset` 등 미처리 경로 포함 확인). 같은 입력이면 같은 결과인가.
-5. **실험 규칙 강제** (`submit.py:56`, `:103`, `check_run.py:31`, `pilot.py:13`)
+5. **실험 규칙 강제** (`submit.py`의 `store_attempt`·`submit_round1`·`submit_round2`, `check_run.py`의 `verify_attempt`·`check_attempt`, `pilot.py`의 `lock`)
    - 모델 고정·불일치 거부, 1라운드 새 대화/추가 요청 0회, 2라운드 같은 대화·피드백 선행, 재시도는 사용량 한도·서비스 오류만, 시도 최대 3회 후 "중단", 완전한 HTML이 있는데 "거부"로 적으면 거부.
    - 운영자 입력(모델명·대화 연결·메모리)은 자기 신고라는 한계 외에 우회 경로가 있는가.
    - 수작업 변경 탐지: raw에 허용 수정을 다시 적용한 결과와 page.html 비교. response.md·raw 해시 확인.
-6. **피드백 공정성** (`feedback.py:26`) — 모든 결과에 같은 규칙·양식인가. 경고·후보·사람 의견이 섞이지 않는가. 30건 상한의 영향.
-7. **블라인드성** (`blind_sheet.py:101`) — 시트 폴더(파일 이름·HTML)에 서비스·모델·run_id가 드러나지 않는가. 대응표가 시트 폴더 밖에 있는가. 렌더링 이미지 자체에 서비스를 짐작할 단서가 남을 수 있는가(예: 페이지 글자).
-8. **보고서** (`report.py:119`) — 라운드 분리, 합산 점수 없음, 단일 평가자 표시, 실패·중단·경로 수정 집계, 렌더링 조건·설정 해시 불일치 경고, 판정 대기 후보 표시.
-9. **AGENTS.md 규칙 준수** — 유료 API·SDK 미사용, 채팅 사이트 자동 조작·크롤링 없음, 외부 이미지·폰트 다운로드 없음(폰트는 저장소 font-library만, 테마 CSS 외부 URL 금지와 같은 취지로 HTML 외부 주소 차단), AI가 후기·별점·가격을 만들지 않게 하는 지시와 검사, 외부 명령 `shell=False`(`render.py:git_commit`), 테스트가 커밋된 파일을 바꾸지 않음, 실제 상품·거래처 자료 없음(가상 상품만).
+6. **피드백 공정성** (`feedback.py`의 `build_feedback`) — 모든 결과에 같은 규칙·양식인가. 경고·후보·사람 의견이 섞이지 않는가. 30건 상한의 영향.
+7. **블라인드성** (`blind_sheet.py`의 `collect`, `make_sheet`) — 시트 폴더(파일 이름·HTML)에 서비스·모델·run_id가 드러나지 않는가. 대응표가 시트 폴더 밖에 있는가. 렌더링 이미지 자체에 서비스를 짐작할 단서가 남을 수 있는가(예: 페이지 글자).
+8. **보고서** (`report.py`의 `build_report`) — 라운드 분리, 합산 점수 없음, 단일 평가자 표시, 실패·중단·경로 수정 집계, 렌더링 조건·설정 해시 불일치 경고, 판정 대기 후보 표시.
+9. **AGENTS.md 규칙 준수** — 유료 API·SDK 미사용, 채팅 사이트 자동 조작·크롤링 없음, 외부 이미지·폰트 다운로드 없음(폰트는 저장소 font-library만, 테마 CSS 외부 URL 금지와 같은 취지로 HTML 외부 주소 차단), AI가 후기·별점·가격을 만들지 않게 하는 지시와 검사, 외부 명령 `shell=False`(`render.py`의 `git_commit`), 테스트가 커밋된 파일을 바꾸지 않음, 실제 상품·거래처 자료 없음(가상 상품만).
 10. **계획과 구현의 차이** — `COMPARISON_PLAN.md` 각 절이 도구로 실제 강제되는지, 문서로만 남은 규칙은 무엇인지 구분해 달라.
 
 ## 6. 작성자가 알고 있는 한계
