@@ -186,3 +186,17 @@ CODEX "재작업 필요", GEMINI(대화로 보고, 기록 파일 없음) "파일
 - 회귀 테스트 `test_number_joins_follow_what_is_seen`(11가지 배치)과 기존 배지 테스트. 새 사례 6건은 `7eb8048`에서 실패하고 수정 후 통과. 전체 `65 passed`(Linux·Chromium 158).
 - 남는 한계: 간격이 약 3px(26px 글자 기준) 이하인 배지는 이어진 숫자로 본다. 그만큼 붙인 배지는 화면에서도 숫자와 붙어 읽힌다.
 - `COMPARISON_PLAN.md` v0.9.
+
+---
+
+# 확인 검수 4 반영 — SKILL_REVIEW_CODEX_V3_FIX4.md(`810f133`), SKILL_REVIEW_GEMINI_V3_FIX3.md(`5fe08a4`)
+
+GEMINI "파일럿 진행 가능"(지적 0건, 추가 배치 10종 확인). CODEX "조건부"(Important 2건). 바뀐 코드는 `scripts/render.py`뿐, 고정 패키지 v3 그대로(MANIFEST 해시 일치).
+
+| # | 지적 | 판단 | 반영 | 회귀 테스트 |
+|---|---|---|---|---|
+| CODEX #1 | 화면 간격이 같은 7.2px인데 공백이 태그 안(`<span>01 </span>`, `<strong> 320 mm</strong>`, `&nbsp;`)이면 `ADDED_NUMBER`(2라운드 피드백에 들어갈 수 있음) | 맞음 | 글자 영역을 잴 때 텍스트 노드 앞뒤 공백(nbsp 포함)을 빼고 실제 글자 범위만 잼 | `test_a_space_separates_wherever_it_sits`(4가지 위치 모두 통과) |
+| CODEX #2 | `row-reverse`로 화면에 `13개`가 보이면 통과(기존 누락) | 맞음 | 숫자 이어짐을 문서 순서의 앞뒤가 아니라 **화면에서 왼쪽·오른쪽에 맞닿은 글자**로 판단(`link_neighbours`, `Seams.before/after`) | `test_touching_digits_join_in_any_layout_order`(row-reverse, `order`, 위치 지정 대조군) |
+
+- CODEX가 보고한 5가지 배치는 직전 코드(`34a56df`)에서 실패하고 수정 후 통과(위치 지정은 양쪽 모두 잡히는 대조군). 전체 `72 passed`(Linux·Chromium 158).
+- `COMPARISON_PLAN.md` v1.0.

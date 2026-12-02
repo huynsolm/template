@@ -250,7 +250,10 @@ COLLECT_JS = r"""
   for (let node; (node = walker.nextNode());) {
     const raw = node.textContent; if (!raw.trim()) continue;
     const el = node.parentElement; if (!el || ['STYLE','TITLE','SCRIPT'].includes(el.tagName.toUpperCase()) || !visible(el)) continue;
-    const range = document.createRange(); range.selectNodeContents(node);
+    // Measure the visible characters only: leading/trailing spaces of the node are not part of its box,
+    // so a space inside a tag ("<span>01 </span>") separates exactly like a space between tags.
+    const range = document.createRange();
+    range.setStart(node, raw.search(/\S/)); range.setEnd(node, raw.length - raw.match(/\s*$/)[0].length);
     const all = () => [...range.getClientRects()].filter(r => r.width > 0 && r.height > 0);
     let rects = all(); if (!rects.length) continue;
     window.scrollTo(0, Math.max(0, rects[0].top + window.scrollY - 200));
@@ -379,27 +382,61 @@ def seam(prev: dict, cur: dict):
     return same, touching(prev, cur)
 
 
+class Seams(dict):
+    """position -> (same_cell, touching) for every node start after the first, plus, for every node start
+    and end, the normalised text of the piece that touches it on screen on the left (before) and on the
+    right (after). Visual neighbours, not DOM neighbours: row-reverse, order or positioned digits count."""
+    def __init__(self):
+        super().__init__()
+        self.before, self.after = {}, {}
+
+
+def link_neighbours(items):
+    """For each text piece, the piece that touches it on the left and on the right on screen (closest)."""
+    for item in items:
+        item['_left'] = item['_right'] = None
+    for i, item in enumerate(items):
+        lefts = [o for j, o in enumerate(items) if j != i and touching(o, item)]
+        rights = [o for j, o in enumerate(items) if j != i and touching(item, o)]
+        if lefts:
+            item['_left'] = norm(max(lefts, key=lambda o: o['last'][2])['text'])
+        if rights:
+            item['_right'] = norm(min(rights, key=lambda o: o['first'][0])['text'])
+
+
 def joined(items):
-    """Normalised text of consecutive text nodes, and for every node start after the first its seam
-    (same_cell, touching) with the node before it."""
-    text, seams = '', {}
+    """Normalised text of consecutive text nodes and its Seams."""
+    text, seams = '', Seams()
     for i, item in enumerate(items):
         if i:
             seams[len(text)] = seam(items[i - 1], item)
+        seams.before[len(text)] = item.get('_left')
         text += norm(item['text'])
+        seams.after[len(text)] = item.get('_right')
     return text, seams
 
 
 def _joins_number(text: str, start: int, end: int, seams=None) -> bool:
     """Would text[start:end] be part of a longer number? ("3개" inside "13개", "2.4" inside "12.4")
-    Characters across a seam between two separate elements on the page do not count."""
-    seams = seams or {}
-    before = text[start - 1] if start > 0 and seams.get(start, (True, True))[1] else ''
-    after = text[end] if end < len(text) and seams.get(end, (True, True))[1] else ''
-    # (before/after are '' when there is no joined neighbour; '' must not count as a separator)
-    if text[start].isdigit() and (before.isdigit() or (before != '' and before in '.,' and start > 1 and text[start - 2].isdigit())):
+    Inside a piece the neighbouring characters count; at the edge of a piece, the characters of the piece
+    that touches it on screen (left or right) count, so separate badges never join and touching digits do,
+    in any layout order."""
+    before_edge = getattr(seams, 'before', {})
+    after_edge = getattr(seams, 'after', {})
+    if start in before_edge:
+        left = before_edge[start] or ''
+    else:
+        left = text[max(0, start - 2):start]
+    if end in after_edge:
+        right = after_edge[end] or ''
+    else:
+        right = text[end:end + 2]
+    b1, b2 = left[-1:], left[-2:-1]
+    a1, a2 = right[:1], right[1:2]
+    # ('' means no neighbour; '' must not count as a separator)
+    if text[start].isdigit() and (b1.isdigit() or (b1 != '' and b1 in '.,' and b2.isdigit())):
         return True
-    return text[end - 1].isdigit() and (after.isdigit() or (after != '' and after in '.,' and end + 1 < len(text) and text[end + 1].isdigit()))
+    return text[end - 1].isdigit() and (a1.isdigit() or (a1 != '' and a1 in '.,' and a2.isdigit()))
 
 
 def occurrences(text: str, source: str, seams=None):
@@ -831,6 +868,7 @@ def run(html_path: Path, source: Path | None = None, out: Path = Path('out'), fo
         },
         'html_sha256': sha(html_path), 'source_sha256': sha(source) if source else None,
     })
+    link_neighbours(data['texts'])
     classify_text(data, doc, report)
     if doc:
         coverage(data, doc, report)

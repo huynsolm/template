@@ -652,3 +652,32 @@ def test_note_with_br_is_whole_and_does_not_supply_the_common_value(tmp_path):
     result = render_doc(tmp_path, VENT, without, 'note-br-missing')
     missing = [e['message'] for e in result['errors'] if e['code'] == 'MISSING_REQUIRED']
     assert missing and all('가상 사양이며' not in m for m in missing) and any('"가상 사양"' in m for m in missing)
+
+
+# --- confirmation 4 (SKILL_REVIEW_CODEX_V3_FIX4.md) -------------------------------------------------
+
+# CODEX #1: the same visible gap gives the same result wherever the space sits in the HTML
+@pytest.mark.parametrize('name, html', [
+    ('space-between-tags', '<span>01</span> <strong>320 mm</strong>'),
+    ('space-inside-first', '<span>01 </span><strong>320 mm</strong>'),
+    ('space-inside-second', '<span>01</span><strong> 320 mm</strong>'),
+    ('nbsp-inside-first', '<span>01&nbsp;</span><strong>320 mm</strong>'),
+])
+def test_a_space_separates_wherever_it_sits(tmp_path, name, html):
+    doc = json.loads((VENT / 'input.json').read_text(encoding='utf-8'))
+    page = make_page(doc).replace('<p>320 mm</p>', f'<p>{html}</p>', 1)
+    result = render_doc(tmp_path, VENT, page, name)
+    assert not any(e['code'] == 'ADDED_NUMBER' for e in result['errors']), result['errors']
+
+
+# CODEX #2: digits that touch on screen join in any layout order (row-reverse, order, positioning)
+@pytest.mark.parametrize('name, html', [
+    ('row-reverse', '<div style="display:flex;flex-direction:row-reverse;justify-content:flex-end;gap:0"><span>3개</span><span>1</span></div>'),
+    ('flex-order', '<div style="display:flex"><span style="order:2">3개</span><span style="order:1">1</span></div>'),
+    ('positioned', '<div style="position:relative;padding-left:20px"><span style="position:absolute;left:0;width:20px;text-align:right">1</span><span>3개</span></div>'),
+])
+def test_touching_digits_join_in_any_layout_order(tmp_path, name, html):
+    doc = json.loads((VENT / 'input.json').read_text(encoding='utf-8'))
+    page = make_page(doc).replace('<p>3개</p>', html, 1)
+    result = render_doc(tmp_path, VENT, page, name)
+    assert any(e['code'] == 'ADDED_NUMBER' and e['section'] == 'stats-1' for e in result['errors']), result['errors']
