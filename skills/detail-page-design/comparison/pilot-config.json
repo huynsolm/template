@@ -2,14 +2,32 @@
   "pilot_id": "pilot-1",
   "track": "A",
   "prompt_version": "portable-v1.1",
-  "packages": ["ventilation-box-v3", "hand-cream-v3"],
+  "packages": [
+    "ventilation-box-v3",
+    "hand-cream-v3"
+  ],
   "repetitions": 1,
-  "rounds": [1, 2],
+  "rounds": [
+    1,
+    2
+  ],
   "evaluators": "단일 평가자(사용자)",
   "services": {
-    "claude": {"label": "Claude (claude.ai)", "model": "", "mode": ""},
-    "chatgpt": {"label": "ChatGPT", "model": "", "mode": ""},
-    "gemini": {"label": "Gemini", "model": "", "mode": ""}
+    "claude": {
+      "label": "Claude (claude.ai)",
+      "model": "opus 5.5",
+      "mode": "기본"
+    },
+    "chatgpt": {
+      "label": "ChatGPT",
+      "model": "sol6.2",
+      "mode": "기본"
+    },
+    "gemini": {
+      "label": "Gemini",
+      "model": "neom",
+      "mode": "기본"
+    }
   },
-  "locked_at": null
+  "locked_at": "2026-12-02T23:32:38+09:00"
 }

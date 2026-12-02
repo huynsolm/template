@@ -16,9 +16,11 @@
 
   | 서비스 | 모델(화면 표기) | 모드(화면 표기) |
   |---|---|---|
-  | Claude (claude.ai) | | |
-  | ChatGPT | | |
-  | Gemini | | |
+  | Claude (claude.ai) | opus 5.5 | 기본 |
+  | ChatGPT | sol6.2 | 기본 |
+  | Gemini | neom | 기본 |
+
+  고정됨: 2026-12-02 23:32 (KST). 제출할 때 `--model-shown`·`--mode-shown`에 위 값을 똑같이 쓴다.
 
 - [ ] 각 서비스의 메모리·맞춤 지시를 끈다(못 끄면 내용을 메모해 제출 때 `--memory on --memory-note "…"`).
 - [ ] 값을 넣고 고정한다: 서비스마다 `$PY pilot.py set-model --service <claude|chatgpt|gemini> --model "<화면 모델명>" --mode "<화면 모드>"`, 셋 다 넣었으면 `$PY pilot.py lock` (이후 모델 변경 불가). 값을 Claude에게 알려 주면 대신 넣고 고정한다.
