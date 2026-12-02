@@ -26,7 +26,7 @@ cd skills/detail-page-design
 git -C ../.. status --porcelain=v1                                        # 테스트 후 깨끗해야 함
 ```
 - `.venv` 준비는 `REVIEW_REQUEST_SKILL.md` 3절. Windows는 `.venv\Scripts\python.exe`.
-- 작성 환경 결과: `52 passed`(Linux, Chromium 158). 관리형 Chromium 환경이 있으면 그 환경에서도 실행해 달라.
+- 작성 환경 결과: `52 passed`(Linux, Chromium 158). 이 요청서로 받은 확인 검수 2 반영 후 `59 passed`(반영 내역: `SKILL_REVIEW_RESPONSE.md` 마지막 절). 관리형 Chromium 환경이 있으면 그 환경에서도 실행해 달라.
 - 흐름 재현(가능하면): `comparison/README.md` 0~6단계를 임시 폴더(`--config`, `--runs`, `--packages`)에서 v3 패키지와 가상 답변으로.
 
 ## 3. 확인 항목

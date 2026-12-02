@@ -591,3 +591,57 @@ def test_order_badges_with_a_small_gap_are_separate(tmp_path, gap, size):
     html = make_page(doc).replace('<p>320 mm</p>', badge, 1)
     result = render_doc(tmp_path, VENT, html, f'gap{gap}')
     assert not any(e['code'] == 'ADDED_NUMBER' for e in result['errors']), result['errors']
+
+
+# --- v3 fix confirmation 2 (SKILL_REVIEW_GEMINI_V3_FIX2.md, SKILL_REVIEW_CODEX_V3_FIX2.md) ---------
+
+# CODEX #1, GEMINI VF2-2: digits split inside one paragraph join whatever the spacing; flex badges never do
+@pytest.mark.parametrize('name, html, joined', [
+    ('inline-block-2px', '<p><span style="display:inline-block;margin-right:2px">1</span><span style="display:inline-block">3개</span></p>', True),
+    ('negative-margin', '<p><span style="margin-right:-4px">1</span><span>3개</span></p>', True),
+    ('letter-spacing', '<p style="letter-spacing:4px"><span>1</span><span>3개</span></p>', True),
+    ('flex-badge-4px', '<div style="display:flex;gap:4px"><span style="background:#eee">1</span><span>3개</span></div>', False),
+    ('grid-badge', '<div style="display:grid;grid-template-columns:auto auto"><span>01</span><strong>3개</strong></div>', False),
+])
+def test_number_joins_follow_the_text_flow_not_pixels(tmp_path, name, html, joined):
+    doc = json.loads((VENT / 'input.json').read_text(encoding='utf-8'))
+    page = make_page(doc).replace('<p>3개</p>', html, 1)
+    result = render_doc(tmp_path, VENT, page, name)
+    flagged = any(e['code'] == 'ADDED_NUMBER' and e['section'] == 'stats-1' for e in result['errors'])
+    assert flagged is joined, result['errors']
+
+
+# CODEX #2: a value split by <br> inside one cell is read whole; separate cells stay separate
+def test_br_inside_one_cell_keeps_the_value_whole(tmp_path):
+    doc = json.loads(json.dumps(DOC))
+    spec = next(s for s in doc['sections'] if s['type'] == 'spec')
+    spec['spec_table'] = {'columns': ['항목', '내용'], 'rows': [['상품', '구성'], ['분류', '상품 구성']], 'notes': []}
+    source = tmp_path / 'br.json'
+    source.write_text(json.dumps(doc, ensure_ascii=False), encoding='utf-8')
+    work = tmp_path / 'br'
+    work.mkdir()
+    for image in CREAM.glob('*.png'):
+        shutil.copy2(image, work / image.name)
+    html = make_page(doc)
+    start = html.index('<section data-section="spec-1">')
+    end = html.index('</section>', start) + len('</section>')
+    table = ('<table><tr><td>항목</td><td>내용</td></tr><tr><td>상품</td><td>구성</td></tr>'
+             '<tr><td>분류</td><td>상품<br>구성</td></tr></table>')
+    (work / 'page.html').write_text(html[:start] + f'<section data-section="spec-1">{table}</section>' + html[end:], encoding='utf-8')
+    result = render.run(work / 'page.html', source, tmp_path / 'out-br')
+    assert 'MISSING_REQUIRED' not in codes(result), result['errors']
+
+
+# GEMINI VF2-1: a note broken with <br> is still one note and still claims "가상 사양" inside it
+def test_note_with_br_is_whole_and_does_not_supply_the_common_value(tmp_path):
+    table, _ = vent_spec()
+    note = table['notes'][0].replace('이며 ', '이며<br>', 1)
+    assert '<br>' in note
+    rows = ''.join(f'<p>{a}</p><p>{b}</p>' for a, b, _ in table['rows'])
+    head = ''.join(f'<p>{c}</p>' for c in table['columns'])
+    with_common = vent_page_with_spec(f'{head}<p>공통 사양</p><p>{table["rows"][0][2]}</p>{rows}<p>{note}</p>')
+    assert 'MISSING_REQUIRED' not in codes(render_doc(tmp_path, VENT, with_common, 'note-br')), 'note with <br>'
+    without = vent_page_with_spec(f'{head}{rows}<p>{note}</p>')
+    result = render_doc(tmp_path, VENT, without, 'note-br-missing')
+    missing = [e['message'] for e in result['errors'] if e['code'] == 'MISSING_REQUIRED']
+    assert missing and all('가상 사양이며' not in m for m in missing) and any('"가상 사양"' in m for m in missing)

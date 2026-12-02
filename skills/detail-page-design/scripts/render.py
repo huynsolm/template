@@ -238,10 +238,22 @@ COLLECT_JS = r"""
     if (s.display === 'none' || s.visibility === 'hidden' || Number(s.opacity) === 0) return false; } return true; };
   const pageWidth = document.documentElement.clientWidth;
   const texts = [];
-  const walker = document.createTreeWalker(document.body, NodeFilter.SHOW_TEXT);
+  // Block container of a text: the nearest ancestor that is not inline-level. Text in the same block flows
+  // together (a cell, a paragraph), whatever inline spans, <br>, spacing or margins split it; flex/grid items
+  // and table cells are blocks of their own.
+  const INLINE = new Set(['inline', 'inline-block', 'inline-flex', 'inline-grid', 'inline-table', 'contents', 'ruby', 'ruby-base', 'ruby-text']);
+  const blockIds = new WeakMap(); let nextBlock = 0;
+  const blockOf = el => { let e = el;
+    while (e && e !== document.body && INLINE.has(getComputedStyle(e).display)) e = e.parentElement;
+    e = e || document.body; if (!blockIds.has(e)) blockIds.set(e, ++nextBlock); return blockIds.get(e); };
+  let pendingSpace = false, pendingBreak = false, prevEndsSpace = false;
+  const walker = document.createTreeWalker(document.body, NodeFilter.SHOW_TEXT | NodeFilter.SHOW_ELEMENT);
   for (let node; (node = walker.nextNode());) {
-    const raw = node.textContent; if (!raw.trim()) continue;
+    if (node.nodeType === Node.ELEMENT_NODE) { if (node.tagName === 'BR') pendingBreak = true; continue; }
+    const raw = node.textContent; if (!raw.trim()) { if (raw.length) pendingSpace = true; continue; }
     const el = node.parentElement; if (!el || ['STYLE','TITLE','SCRIPT'].includes(el.tagName.toUpperCase()) || !visible(el)) continue;
+    const spaceBefore = pendingSpace || prevEndsSpace || /^\s/.test(raw), breakBefore = pendingBreak;
+    pendingSpace = false; pendingBreak = false; prevEndsSpace = /\s$/.test(raw);
     const range = document.createRange(); range.selectNodeContents(node);
     const all = () => [...range.getClientRects()].filter(r => r.width > 0 && r.height > 0);
     let rects = all(); if (!rects.length) continue;
@@ -276,7 +288,8 @@ COLLECT_JS = r"""
     const box = q => [q.left + window.scrollX, q.top + window.scrollY, q.right + window.scrollX, q.bottom + window.scrollY];
     texts.push({text: raw, section: sec ? sec.getAttribute('data-section') : null, family: s.fontFamily,
       size: parseFloat(s.fontSize), weight: Number(s.fontWeight) || 400, fg, bg, uncertain, clipped, offscreen,
-      first: box(rects[0]), last: box(rects[rects.length - 1]), in_svg: !!el.closest('svg')});
+      first: box(rects[0]), last: box(rects[rects.length - 1]), in_svg: !!el.closest('svg'),
+      block: blockOf(el), space_before: spaceBefore, break_before: breakBefore});
   }
   window.scrollTo(0, 0);
   const pseudo = [];
@@ -342,29 +355,26 @@ class Report:
                 'visual_checks': self.visual_checks, 'info': self.info}
 
 
-GLUE_PX = 1.5  # touching text; a word space at 22px or more is wider than this
-
-
-def glued(prev: dict, cur: dict) -> bool:
-    """Do two consecutive text nodes read as one word on the page (same line, touching)?
-    "<span>1</span><span>3개</span>" inline reads "13개" (gap about 0). A "01" badge set apart from "50 mL"
-    by any visible space, padding or gap does not, whatever the font sizes."""
-    a, b = prev.get('last'), cur.get('first')
-    if not a or not b:
-        return True
-    height = min(a[3] - a[1], b[3] - b[1])
-    same_line = min(a[3], b[3]) - max(a[1], b[1]) > 0.5 * height
-    gap = b[0] - a[2]
-    return same_line and -2 <= gap <= max(GLUE_PX, 0.06 * min(prev.get('size', 0), cur.get('size', 0)))
+def seam(prev: dict, cur: dict):
+    """(same_cell, touching) for two consecutive text nodes.
+    same_cell: both lie in one block container (paragraph, table cell, list item…), so a source string may run
+    across them (inline spans, <br>). touching: same cell and nothing between them, not even a space or <br>,
+    so digits on both sides form one number ("<span>1</span><span>3개</span>" reads "13개" whatever the
+    letter-spacing, margins or inline-block). Flex/grid items and table cells are separate cells, so an order
+    badge next to a value never joins it."""
+    if 'block' not in prev or 'block' not in cur:
+        return True, True
+    same = prev['block'] == cur['block']
+    return same, same and not cur.get('space_before') and not cur.get('break_before')
 
 
 def joined(items):
-    """Normalised text of consecutive text nodes, and for every node start after the first whether it is
-    glued to the node before it."""
+    """Normalised text of consecutive text nodes, and for every node start after the first its seam
+    (same_cell, touching) with the node before it."""
     text, seams = '', {}
     for i, item in enumerate(items):
         if i:
-            seams[len(text)] = glued(items[i - 1], item)
+            seams[len(text)] = seam(items[i - 1], item)
         text += norm(item['text'])
     return text, seams
 
@@ -373,8 +383,8 @@ def _joins_number(text: str, start: int, end: int, seams=None) -> bool:
     """Would text[start:end] be part of a longer number? ("3개" inside "13개", "2.4" inside "12.4")
     Characters across a seam between two separate elements on the page do not count."""
     seams = seams or {}
-    before = text[start - 1] if start > 0 and seams.get(start, True) else ''
-    after = text[end] if end < len(text) and seams.get(end, True) else ''
+    before = text[start - 1] if start > 0 and seams.get(start, (True, True))[1] else ''
+    after = text[end] if end < len(text) and seams.get(end, (True, True))[1] else ''
     # (before/after are '' when there is no joined neighbour; '' must not count as a separator)
     if text[start].isdigit() and (before.isdigit() or (before != '' and before in '.,' and start > 1 and text[start - 2].isdigit())):
         return True
@@ -395,14 +405,14 @@ def count_occurrences(text: str, source: str, seams=None) -> int:
 
 
 def crosses_gap(start: int, end: int, seams) -> bool:
-    """Does text[start:end] run across two separate elements (a seam that is not glued)?"""
-    return any(start < at < end and not is_glued for at, is_glued in (seams or {}).items())
+    """Does text[start:end] run across two separate cells (block containers)?"""
+    return any(start < at < end and not same_cell for at, (same_cell, _) in (seams or {}).items())
 
 
 def consume_counts(text: str, keys, seams=None):
     """How often each key appears in text when longer keys take their characters first: "가상 사양" inside
     the note "가상 사양이며 …" belongs to the note and does not count as the table cell.
-    Matches inside one element (or glued inline pieces) are taken first, for all keys; only then may a key
+    Matches inside one cell (block container: inline pieces and <br> included) are taken first, for all keys; only then may a key
     match across separate elements. So the cells "상품" and "구성" are not swallowed by "상품 구성"."""
     taken = bytearray(len(text))
     counts = Counter()

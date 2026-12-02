@@ -140,3 +140,24 @@
 
 - 새 테스트 4건은 직전 코드(`2542b0d`)에서 모두 실패하고 수정 후 통과한다. 전체 `52 passed`(Linux·Chromium 158).
 - `COMPARISON_PLAN.md` v0.7에 규칙 반영.
+
+---
+
+# 확인 검수 2 반영 — SKILL_REVIEW_GEMINI_V3_FIX2.md(`5db203b`), SKILL_REVIEW_CODEX_V3_FIX2.md(`daddcb1`)
+
+GEMINI "조건부", CODEX "재작업 필요", Critical 0건. 직전 지적 3건 해소는 두 검수자 모두 확인. 새 지적은 화면 간격(픽셀)으로 "붙어 있음"을 판단한 방식에서 나왔다. 기준을 넓히면 배지 오탐, 좁히면 숫자 분할 우회가 생기므로 **판단 기준을 문서 구조로 바꿨다**. 바뀐 코드는 `scripts/render.py`뿐이고 고정 패키지 v3는 그대로다(MANIFEST 해시 일치).
+
+- 같은 칸: 두 글자가 같은 블록 컨테이너(문단·표 칸·목록 항목 등, 인라인 조각·`inline-block`·`<br>` 포함) 안에 있으면 같은 칸. 원문이 여러 조각에 걸쳐도 한 칸 안이면 하나로 읽는다.
+- 숫자 이어짐: 같은 칸 안에서 두 조각 사이에 공백도 `<br>`도 없으면 이어진 숫자. 글자 간격·여백·음수 여백으로 바뀌지 않는다.
+- flex·grid 항목과 표 칸은 각각 별도 칸이므로 그 안의 순서 배지는 옆 값과 이어지지 않는다.
+
+| # | 지적 | 판단 | 반영 | 회귀 테스트 |
+|---|---|---|---|---|
+| CODEX #1 | `inline-block` 사이 2px로 `1`+`3개` 변조가 통과(`2542b0d`에서는 잡혔던 회귀) | 맞음 | 위 "숫자 이어짐" 규칙 | `test_number_joins_follow_the_text_flow_not_pixels`(inline-block 2px·음수 여백·글자 간격은 오류, flex 4px·grid 배지는 통과) |
+| GEMINI VF2-2 | 음수 여백(`margin-right:-4px`)으로 붙인 변조 미검출 | 맞음 | 같음 | 같은 테스트 |
+| CODEX #2 | 한 칸 안 `상품<br>구성`이 `MISSING_REQUIRED` | 맞음 | 위 "같은 칸" 규칙: 한 칸 안의 일치는 1단계에서 셈 | `test_br_inside_one_cell_keeps_the_value_whole` |
+| GEMINI VF2-1 | `<br>`로 나눈 사양표 주석이 `MISSING_REQUIRED`, 공통 값 누락이 가려짐 | 맞음 | 같음(주석이 1단계에서 자기 글자를 먼저 차지) | `test_note_with_br_is_whole_and_does_not_supply_the_common_value` |
+
+- 보고된 4건은 직전 코드(`18499ed`)에서 실패하고 수정 후 통과한다(대조군 3건은 양쪽 모두 통과). 전체 `59 passed`(Linux·Chromium 158).
+- `COMPARISON_PLAN.md` v0.8에 규칙 반영.
+- 남는 한계: 같은 칸 안에서 공백을 둔 `1 3개`는 순서 번호 `1`과 값 `3개`로 읽는다(공백으로 떨어진 숫자는 하나의 수량으로 보지 않음).
