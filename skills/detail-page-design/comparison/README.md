@@ -1,5 +1,7 @@
 # 비교 실험 실행 안내 (파일럿 pilot-1)
 
+> 운영자용 단계별 체크리스트: `PILOT_CHECKLIST.md`
+
 계획과 규칙은 `../COMPARISON_PLAN.md`에 있다. 명령은 저장소 루트에서 실행한다고 가정한다.
 
 ```bash
