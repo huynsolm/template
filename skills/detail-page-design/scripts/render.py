@@ -355,7 +355,7 @@ class Report:
 
 
 TOUCH_EM = 0.12  # narrower than a word space (about 0.25em): digits this close read as one number
-SIZE_RATIO = 2.2  # pieces whose sizes differ more than this never read as one number (e.g. 120px badge, 24px value)
+SIZE_RATIO = 2.2  # a much larger piece that overlaps the text is a background decoration (e.g. 120px badge, 24px value)
 
 
 def touching(prev: dict, cur: dict) -> bool:
@@ -370,11 +370,14 @@ def touching(prev: dict, cur: dict) -> bool:
     if min(a[3], b[3]) - max(a[1], b[1]) <= 0.5 * height:
         return False  # not on the same line
     small, large = sorted((prev.get('size', 0), cur.get('size', 0)))
-    if small and large > SIZE_RATIO * small:
-        return False  # a large decorative number behind or beside body text is not part of its number
+    gap = b[0] - a[2]
+    if small and large > SIZE_RATIO * small and gap < 0:
+        # A much larger number that overlaps the text is a decoration layered behind it (a 120px "01" under a
+        # 24px value), not part of its number. Side by side, any size difference still reads as one number.
+        return False
     size = small
     limit = max(1.5, TOUCH_EM * size) + max(prev.get('letter_spacing', 0), 0)
-    return -size <= b[0] - a[2] <= limit
+    return -size <= gap <= limit
 
 
 def seam(prev: dict, cur: dict):
@@ -412,13 +415,15 @@ def link_neighbours(items):
     for i, item in enumerate(items):
         if item.get('first'):
             top, bottom = item['first'][1], item['first'][3]
-            lo, hi = bisect.bisect_left(last_keys, top), bisect.bisect_right(last_keys, bottom)
+            reach = (bottom - top) * SIZE_RATIO  # a taller neighbour on the same line may centre outside this box
+            lo, hi = bisect.bisect_left(last_keys, top - reach), bisect.bisect_right(last_keys, bottom + reach)
             lefts = [j for _, j in by_last[lo:hi] if j != i and touching(items[j], item)]
             if lefts:
                 left_of[i] = sorted(lefts, key=lambda j: -items[j]['last'][2])
         if item.get('last'):
             top, bottom = item['last'][1], item['last'][3]
-            lo, hi = bisect.bisect_left(first_keys, top), bisect.bisect_right(first_keys, bottom)
+            reach = (bottom - top) * SIZE_RATIO
+            lo, hi = bisect.bisect_left(first_keys, top - reach), bisect.bisect_right(first_keys, bottom + reach)
             rights = [j for _, j in by_first[lo:hi] if j != i and touching(item, items[j])]
             if rights:
                 right_of[i] = sorted(rights, key=lambda j: items[j]['first'][0])

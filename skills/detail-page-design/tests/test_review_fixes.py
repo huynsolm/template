@@ -741,3 +741,22 @@ def test_large_background_number_does_not_join_the_value(tmp_path, badge_first):
     page = make_page(doc).replace('<p>320 mm</p>', f'<div style="position:relative;height:140px">{inner}</div>', 1)
     result = render_doc(tmp_path, VENT, page, f'bg-{badge_first}')
     assert not any(e['code'] == 'ADDED_NUMBER' for e in result['errors']), result['errors']
+
+
+# --- confirmation 6 (CODEX fa98f37 result, SKILL_REVIEW_GEMINI fa98f37 result) ---------------------
+
+# CODEX: a much larger digit side by side still joins; only an overlapping larger decoration is separate.
+# GEMINI Minor: top-aligned pieces of very different sizes are still found as neighbours.
+@pytest.mark.parametrize('name, html, joined', [
+    ('54px-24px-inline', '<p><span style="font-size:54px">1</span><span style="font-size:24px">3개</span></p>', True),
+    ('48px-24px-inline', '<p><span style="font-size:48px">1</span><span style="font-size:24px">3개</span></p>', True),
+    ('44px-22px-top', '<p><span style="font-size:44px;vertical-align:top">1</span><span style="font-size:22px;vertical-align:top">3개</span></p>', True),
+    ('70px-24px-flex', '<div style="display:flex;align-items:baseline"><span style="font-size:70px">1</span><span style="font-size:24px">3개</span></div>', True),
+    ('120px-behind', '<div style="position:relative;height:140px"><span style="position:absolute;left:0;top:0;font-size:120px;line-height:1;color:#767676">1</span><p style="position:relative;margin:0;padding-top:40px;padding-left:40px;font-size:24px">3개</p></div>', False),
+])
+def test_size_difference_alone_does_not_separate_a_number(tmp_path, name, html, joined):
+    doc = json.loads((VENT / 'input.json').read_text(encoding='utf-8'))
+    page = make_page(doc).replace('<p>3개</p>', html, 1)
+    result = render_doc(tmp_path, VENT, page, name)
+    flagged = any(e['code'] == 'ADDED_NUMBER' and e['section'] == 'stats-1' for e in result['errors'])
+    assert flagged is joined, result['errors']
