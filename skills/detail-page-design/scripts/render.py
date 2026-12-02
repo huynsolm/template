@@ -392,16 +392,45 @@ class Seams(dict):
 
 
 def link_neighbours(items):
-    """For each text piece, the piece that touches it on the left and on the right on screen (closest)."""
+    """For each text piece, the text that touches it on screen on the left and on the right.
+
+    Candidates come only from pieces on the same line (found by bisecting on the vertical centre, not by
+    comparing every pair). When the touching piece is very short — a lone "." or "," — the chain is followed
+    to the next touching piece, so "<span>1</span><span>.</span><span>3개</span>" reads "1.3개"."""
+    import bisect
+    n = len(items)
     for item in items:
         item['_left'] = item['_right'] = None
+    by_last = sorted(((o['last'][1] + o['last'][3]) / 2, j) for j, o in enumerate(items) if o.get('last'))
+    by_first = sorted(((o['first'][1] + o['first'][3]) / 2, j) for j, o in enumerate(items) if o.get('first'))
+    last_keys, first_keys = [c for c, _ in by_last], [c for c, _ in by_first]
+    left_of, right_of = [None] * n, [None] * n
     for i, item in enumerate(items):
-        lefts = [o for j, o in enumerate(items) if j != i and touching(o, item)]
-        rights = [o for j, o in enumerate(items) if j != i and touching(item, o)]
-        if lefts:
-            item['_left'] = norm(max(lefts, key=lambda o: o['last'][2])['text'])
-        if rights:
-            item['_right'] = norm(min(rights, key=lambda o: o['first'][0])['text'])
+        if item.get('first'):
+            top, bottom = item['first'][1], item['first'][3]
+            lo, hi = bisect.bisect_left(last_keys, top), bisect.bisect_right(last_keys, bottom)
+            lefts = [j for _, j in by_last[lo:hi] if j != i and touching(items[j], item)]
+            if lefts:
+                left_of[i] = max(lefts, key=lambda j: items[j]['last'][2])
+        if item.get('last'):
+            top, bottom = item['last'][1], item['last'][3]
+            lo, hi = bisect.bisect_left(first_keys, top), bisect.bisect_right(first_keys, bottom)
+            rights = [j for _, j in by_first[lo:hi] if j != i and touching(item, items[j])]
+            if rights:
+                right_of[i] = min(rights, key=lambda j: items[j]['first'][0])
+
+    def chain(i, step, join):
+        text, seen, j = '', {i}, step[i]
+        # Keep going only past pieces that are nothing but a decimal point or comma.
+        while j is not None and j not in seen and (text == '' or re.fullmatch(r'[.,]+', text)):
+            text = join(text, norm(items[j]['text']))
+            seen.add(j)
+            j = step[j]
+        return text or None
+
+    for i, item in enumerate(items):
+        item['_left'] = chain(i, left_of, lambda acc, piece: piece + acc)
+        item['_right'] = chain(i, right_of, lambda acc, piece: acc + piece)
 
 
 def joined(items):

@@ -200,3 +200,17 @@ GEMINI "파일럿 진행 가능"(지적 0건, 추가 배치 10종 확인). CODEX
 
 - CODEX가 보고한 5가지 배치는 직전 코드(`34a56df`)에서 실패하고 수정 후 통과(위치 지정은 양쪽 모두 잡히는 대조군). 전체 `72 passed`(Linux·Chromium 158).
 - `COMPARISON_PLAN.md` v1.0.
+
+---
+
+# 확인 검수 5 반영 — SKILL_REVIEW_CODEX_V3_FIX5.md(`67ca940`)
+
+CODEX "조건부 통과". 직전 지적(공백 위치, `row-reverse`·`order`) 해소 확인. 바뀐 코드는 `scripts/render.py`의 `link_neighbours`뿐, 고정 패키지 v3 그대로(MANIFEST 해시 일치).
+
+| # | 지적 | 판단 | 반영 | 회귀 테스트 |
+|---|---|---|---|---|
+| CODEX #1 | `<span>1</span><span>.</span><span>3개</span>`(화면 `1.3개`)이 통과(`34a56df`에서는 잡혔던 회귀) | 맞음 | 맞닿은 이웃이 소수점·쉼표만으로 된 조각이면 그 너머 맞닿은 조각까지 이어 읽음 | `test_separator_pieces_are_followed_to_the_next_touching_digit`(마침표·쉼표 단독 조각은 오류, 12px 떨어진 마침표는 통과) |
+| CODEX #2 | 이웃 찾기가 모든 조각 쌍을 비교해 조각 수의 제곱으로 느려짐 | 맞음 | 세로 위치로 정렬해 같은 줄의 조각만 후보로 비교 | `test_neighbour_search_is_line_limited`(조각 1,000개: 이전 약 0.6초 → 약 0.03초, 줄 끝은 다음 줄과 잇지 않음) |
+
+- 보고된 두 배치와 속도 테스트는 직전 코드(`660f939`)에서 실패하고 수정 후 통과. 전체 `77 passed`(Linux·Chromium 158).
+- `COMPARISON_PLAN.md` v1.1.

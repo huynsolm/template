@@ -681,3 +681,37 @@ def test_touching_digits_join_in_any_layout_order(tmp_path, name, html):
     page = make_page(doc).replace('<p>3개</p>', html, 1)
     result = render_doc(tmp_path, VENT, page, name)
     assert any(e['code'] == 'ADDED_NUMBER' and e['section'] == 'stats-1' for e in result['errors']), result['errors']
+
+
+# --- confirmation 5 (SKILL_REVIEW_CODEX_V3_FIX5.md) -------------------------------------------------
+
+# CODEX #1: a decimal point in its own element still joins the digits it touches; a separate dot does not
+@pytest.mark.parametrize('name, html, joined', [
+    ('dot-own-span', '<p><span>1</span><span>.</span><span>3개</span></p>', True),
+    ('comma-own-span', '<p><span>1</span><span>,</span><span>3개</span></p>', True),
+    ('dot-with-digit', '<p><span>1.</span><span>3개</span></p>', True),
+    ('dot-apart', '<p><span>1</span><span style="margin:0 12px">.</span><span>3개</span></p>', False),
+])
+def test_separator_pieces_are_followed_to_the_next_touching_digit(tmp_path, name, html, joined):
+    doc = json.loads((VENT / 'input.json').read_text(encoding='utf-8'))
+    page = make_page(doc).replace('<p>3개</p>', html, 1)
+    result = render_doc(tmp_path, VENT, page, name)
+    flagged = any(e['code'] == 'ADDED_NUMBER' and e['section'] == 'stats-1' for e in result['errors'])
+    assert flagged is joined, result['errors']
+
+
+# CODEX #2: neighbours are searched on the same line only, so many pieces stay fast and give the same result
+def test_neighbour_search_is_line_limited():
+    items = []
+    for row in range(40):
+        for col in range(25):  # 1,000 touching pieces, 25 per line
+            x = col * 20
+            y = row * 40
+            items.append({'text': str(col % 10), 'size': 26, 'letter_spacing': 0,
+                          'first': [x, y, x + 20, y + 30], 'last': [x, y, x + 20, y + 30]})
+    import time
+    started = time.perf_counter()
+    render.link_neighbours(items)
+    assert time.perf_counter() - started < 0.25  # every-pair search took about 0.6 s here, line-limited about 0.03 s
+    assert items[1]['_left'] == '0' and items[1]['_right'] == '2' and items[0]['_left'] is None
+    assert items[24]['_right'] is None and items[25]['_left'] is None  # line ends do not join the next line
