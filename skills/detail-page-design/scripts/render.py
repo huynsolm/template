@@ -41,12 +41,14 @@ MIN_FONT_PX = 22
 MAX_LABEL_CHARS = 24
 STAGED_LABEL = '연출 이미지입니다'
 # Words a designer must not add on their own. Shown to people as plain words (PROMPT.md), matched as regex.
+# v3 (2026-12-02, user decision): cosmetics / promotion words added — 촉촉, 수분, 탄력, 기능성, KC, FDA, 식약처,
+# 사은품, 증정, 이벤트, 누적, 재구매.
 CLAIM_WORDS = {
-    '과장·순위': ['최고', '최초', '최저', '최상', '1위', 'No. 1', '유일', '완벽', '베스트', 'BEST'],
-    '할인·가격': ['할인', '특가', '세일', 'SALE', '무료', '%'],
-    '인증·보장': ['인증', '특허', '정품', '보장', '임상', '검증'],
+    '과장·순위': ['최고', '최초', '최저', '최상', '1위', 'No. 1', '유일', '완벽', '베스트', 'BEST', '누적', '재구매'],
+    '할인·판촉': ['할인', '특가', '세일', 'SALE', '무료', '%', '사은품', '증정', '이벤트'],
+    '인증·보장': ['인증', '특허', '정품', '보장', '임상', '검증', 'KC', 'FDA', '식약처'],
     '효능': ['보습', '미백', '주름', '개선', '예방', '치료', '살균', '항균', '효과', '효능', '진정', '재생', '저자극',
-           '무독성', '천연', '피부과', '안전'],
+           '무독성', '천연', '피부과', '안전', '촉촉', '수분', '탄력', '기능성'],
 }
 CLAIM_KINDS = {kind: '|'.join(r'No\.?\s*1' if w == 'No. 1' else re.escape(w) for w in words)
                for kind, words in CLAIM_WORDS.items()}

@@ -124,7 +124,7 @@ def test_package_is_one_self_contained_message(env):
         assert f'- {text}' in prompt
     for name in build_package.REFERENCES:
         assert f'참고 기준 시작: {name}' in prompt
-    assert '"name": "가상 데일리 핸드크림"' in prompt and 'portable-v1.0' in prompt
+    assert '"name": "가상 데일리 핸드크림"' in prompt and 'portable-v1.1' in prompt
     assert manifest['image_order'] == render.image_paths(env['doc'])
     assert all(common.sha_file(pkg / rel) == digest for rel, digest in manifest['files'].items())
     with pytest.raises(SystemExit, match='버전을 올리세요'):

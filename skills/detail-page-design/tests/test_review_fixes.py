@@ -414,3 +414,19 @@ def test_negation_sentence_offscreen_and_section_marks(tmp_path):
     unmarked = make_page(DOC).replace(' data-section="', ' data-x="')
     result = render_page(tmp_path, unmarked, folder='unmarked')
     assert 'NO_SECTION_MARKS' in codes(result)
+
+
+# --- v3 decisions (2026-12-02): more claim words, portable-v1.1 rules -----------------------------
+
+def test_v3_claim_words_and_instruction_rules(tmp_path):
+    extra = ('<section data-section="x"><span>촉촉한 수분</span><span>KC 식약처</span><span>사은품 증정</span>'
+             '<svg xmlns="http://www.w3.org/2000/svg" width="20" height="20"><path d="M0 0L20 20"/></svg></section>')
+    result = render_page(tmp_path, make_page(DOC, extra=extra))
+    words = {c['word'] for c in result['claim_candidates']}
+    assert {'촉촉', '수분', 'KC', '식약처', '사은품', '증정'} <= words
+    assert not any('기능성' in c['text'] for c in result['claim_candidates'])  # approved spec note / FAQ are not candidates
+    assert 'EXTERNAL_URL' not in codes(result)
+    pkg = build_package.build(CREAM / 'input.json', 'hand-cream', 9, tmp_path / 'pkgs')
+    prompt = (pkg / 'PROMPT.md').read_text(encoding='utf-8')
+    assert 'portable-v1.1' in prompt and 'drop-shadow' in prompt and '<img alt=' in prompt and '<svg>' in prompt
+    assert '할인·판촉: 할인, 특가, 세일, SALE, 무료, %, 사은품, 증정, 이벤트' in prompt

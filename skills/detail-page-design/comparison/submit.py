@@ -1,7 +1,7 @@
 """Record one chat answer (or failure) exactly as received.
 
 Round 1 (a new conversation per attempt):
-    python submit.py --package hand-cream-v2 --service chatgpt --rep 1 --response answer.md \
+    python submit.py --package hand-cream-v3 --service chatgpt --rep 1 --response answer.md \
         --model-shown "<화면 모델명>" --mode-shown "<모드>" --new-conversation --memory off \
         --attachments-as-package --operator 이름
 

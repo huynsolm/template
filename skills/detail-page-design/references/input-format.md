@@ -22,7 +22,7 @@ detail-page-auto 앱의 문서 형식(`schema_version` 1.0/1.1)이다. 작업 �
 | `features` | `items[]`: `title`, `desc`, `image`? | 상품 특징. |
 | `structure` | `items[]`: `name`, `desc`, `image`? | 구조·구성. 도면 사진이 있으면 함께. |
 | `targets` | `items[]`, `groups[]`?(`name`: 업종/용도/대상, `items[]`) | `groups`가 있으면 그룹별로 나눠 보여 주고, 그룹 이름(업종·용도·대상)을 라벨로 쓴다. |
-| `gallery` | `items[]`: `image`, `alt`?, `staged`? | 사진 모음. `staged` 사진마다 "연출 이미지입니다" 표시. |
+| `gallery` | `items[]`: `image`, `alt`?, `staged`? | 사진 모음. `staged` 사진마다 "연출 이미지입니다" 표시. `alt`는 `<img alt>`에 넣는다(화면 캡션은 선택, 보이면 원문 그대로). |
 | `how_to` | `steps[]`: `title`, `desc` | 사용 순서. 순서 번호를 붙인다. |
 | `cases` | `items[]`: `name`, `desc` | 적용 사례(순서가 아님). 단계처럼 번호·화살표로 잇지 않는다. |
 | `review` | `items[]`: `text`, `rating`(1~5), `source` | 실제 후기. `source`를 반드시 함께 보여 준다. 별점은 ★ 기호로 `rating`만큼 표시할 수 있다(숫자 점수는 쓰지 않는다). |

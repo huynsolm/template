@@ -15,7 +15,7 @@ PY=../../../detail-page-auto/.venv/bin/python
    ```
 3. 각 서비스의 메모리·맞춤 지시(Custom instructions)를 가능하면 끈다. 끌 수 없으면 제출 때 `--memory on --memory-note "내용"`으로 적는다.
 
-패키지(`packages/ventilation-box-v2`, `packages/hand-cream-v2`)는 이미 만들어 두었다. 고치지 않는다.
+패키지(`packages/ventilation-box-v3`, `packages/hand-cream-v3`)는 이미 만들어 두었다. 고치지 않는다.
 
 ## 1. 1라운드 (칸마다 새 대화)
 1. 서비스에서 **새 대화**를 연다.
@@ -23,7 +23,7 @@ PY=../../../detail-page-auto/.venv/bin/python
 3. 답변 전체를 복사해 파일(예: `answer.md`)로 저장한다. 수정하지 않는다. 사용량 한도나 오류 화면이면 그 문구를 저장한다.
 4. 제출한다.
    ```bash
-   $PY submit.py --package hand-cream-v2 --service chatgpt --rep 1 --response answer.md \
+   $PY submit.py --package hand-cream-v3 --service chatgpt --rep 1 --response answer.md \
      --model-shown "<화면 모델명>" --mode-shown "<화면 모드>" --new-conversation --memory off \
      --attachments-as-package --tools "<보인 도구, 없으면 생략>" --operator <이름>
    ```

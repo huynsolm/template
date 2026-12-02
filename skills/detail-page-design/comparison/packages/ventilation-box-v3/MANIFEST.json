@@ -1,14 +1,14 @@
 {
-  "package": "ventilation-box-v2",
+  "package": "ventilation-box-v3",
   "pkg_id": "ventilation-box",
-  "version": 2,
-  "prompt_version": "portable-v1.0",
-  "instructions_sha256": "f3165fdc16e0b3c63d99d689174b695346816829a28d016ac1635519d3e45497",
+  "version": 3,
+  "prompt_version": "portable-v1.1",
+  "instructions_sha256": "dbbc1a5dceb50143c26ae4e07f2411cb9b965c617e22e72b6690a9a0121d81d8",
   "references_sha256": {
     "moods.md": "ab186ba0bc090376f7ef65cd405a02efad8b01a9143831cf5eafdd9d3f1d79fd",
     "section-patterns.md": "7a2c359b83719923aaf8ec79ef9a5a6ad74b3b1af653ec650f177fc1943d5b49",
-    "design-principles.md": "c211a5d6c335f3a8c4efa192a1b3af2a28c935782c17288f4b6fe218bcc5be5b",
-    "input-format.md": "cd24f8ad5e71103a7cec51082b23899f81afad5e29fc4ea2f9c0c00cb2418c07"
+    "design-principles.md": "3b19f777272dc58f6523de0b15b63cd1edff7a29f66b057ccc306418d14da5c0",
+    "input-format.md": "1076b62750d7dd0c9fc49993d230c89fc65d38647a7aeb57b0fea18ecd389085"
   },
   "image_order": [
     "rich-hero.png",
@@ -17,9 +17,9 @@
     "rich-feature.png",
     "rich-diagram.png"
   ],
-  "created_at": "2026-12-02T00:38:00+09:00",
+  "created_at": "2026-12-02T13:19:06+09:00",
   "files": {
-    "PROMPT.md": "29f623a36d38fe080ae574966a3bd73b6d6f8fdee76ee6f6d256c12688f95c07",
+    "PROMPT.md": "66ff6a332baef4df1f8c752b848e7e08b03eb7b8d14f40b58a3bd966f5339113",
     "images/rich-detail.png": "bf025c4197a787f240af9b885aaf42bc3e9b25d7183dbff57fef7297a9ac2696",
     "images/rich-diagram.png": "b6a6a0deb899d25415cbc8adae27d9f94922184d696894e10fa394d640e10837",
     "images/rich-feature.png": "be60d6f5b95b5fb96ba218a4dbb2bba48f3e8ae33eef7ec32ed4092283d52ac7",
