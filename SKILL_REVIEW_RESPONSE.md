@@ -214,3 +214,17 @@ CODEX "조건부 통과". 직전 지적(공백 위치, `row-reverse`·`order`) �
 
 - 보고된 두 배치와 속도 테스트는 직전 코드(`660f939`)에서 실패하고 수정 후 통과. 전체 `77 passed`(Linux·Chromium 158).
 - `COMPARISON_PLAN.md` v1.1.
+
+## 같은 회차 GEMINI 보고 — SKILL_REVIEW_GEMINI_V3_FIX5.md(`417aa08`, 검수 커밋 `15cd061`)
+
+GEMINI "조건부"(Important 2, Minor 1). `26965b3`(위 CODEX 반영)보다 앞선 커밋을 검수했으므로 일부는 이미 해소됐다.
+
+| # | 지적 | 판단 | 반영 | 회귀 테스트 |
+|---|---|---|---|---|
+| GEMINI #1 | 소수점·쉼표가 별도 조각(맨 텍스트 노드 포함, `row-reverse` 포함)인 숫자 변조 미검출 | 맞음 | `26965b3`의 구분자 이어 읽기로 해소 | `test_split_numbers_are_caught_through_separators_and_overlaps`(bare-dot-node, dot-span-value, reversed-with-dot) |
+| GEMINI #1 부가 | 더 가까이 겹친 장식 기호 `·`가 맞닿은 숫자 `1`을 가려 `13개` 통과 | 맞음 | 가장 가까운 이웃 하나가 아니라 **맞닿은 이웃 모두**를 보고, 하나라도 숫자로 이어지면 이어진 것으로 판정 | 같은 테스트(decorative-overlap) |
+| GEMINI #2 | 120px 배경 장식 번호 위 24px 본문 수치가 `ADDED_NUMBER` 오탐(DOM 순서와 무관) | 맞음 | 글자 크기가 2.2배 넘게 다른 두 조각은 이어진 숫자로 보지 않음(26px 옆 24px 같은 변조는 계속 잡힘) | `test_large_background_number_does_not_join_the_value`(DOM 앞·뒤) |
+| GEMINI #3 | 이웃 찾기 제곱 시간(Minor) | 맞음 | `26965b3`의 같은 줄 한정 탐색으로 해소 | `test_neighbour_search_is_line_limited` |
+
+- 새로 고친 3건(장식 겹침, 배경 번호 2가지)은 `26965b3`에서 실패하고 수정 후 통과. 전체 `83 passed`(Linux·Chromium 158). 고정 패키지 v3 해시 일치.
+- `COMPARISON_PLAN.md` v1.2.

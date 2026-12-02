@@ -355,6 +355,7 @@ class Report:
 
 
 TOUCH_EM = 0.12  # narrower than a word space (about 0.25em): digits this close read as one number
+SIZE_RATIO = 2.2  # pieces whose sizes differ more than this never read as one number (e.g. 120px badge, 24px value)
 
 
 def touching(prev: dict, cur: dict) -> bool:
@@ -368,7 +369,10 @@ def touching(prev: dict, cur: dict) -> bool:
     height = min(a[3] - a[1], b[3] - b[1])
     if min(a[3], b[3]) - max(a[1], b[1]) <= 0.5 * height:
         return False  # not on the same line
-    size = min(prev.get('size', 0), cur.get('size', 0))
+    small, large = sorted((prev.get('size', 0), cur.get('size', 0)))
+    if small and large > SIZE_RATIO * small:
+        return False  # a large decorative number behind or beside body text is not part of its number
+    size = small
     limit = max(1.5, TOUCH_EM * size) + max(prev.get('letter_spacing', 0), 0)
     return -size <= b[0] - a[2] <= limit
 
@@ -411,26 +415,27 @@ def link_neighbours(items):
             lo, hi = bisect.bisect_left(last_keys, top), bisect.bisect_right(last_keys, bottom)
             lefts = [j for _, j in by_last[lo:hi] if j != i and touching(items[j], item)]
             if lefts:
-                left_of[i] = max(lefts, key=lambda j: items[j]['last'][2])
+                left_of[i] = sorted(lefts, key=lambda j: -items[j]['last'][2])
         if item.get('last'):
             top, bottom = item['last'][1], item['last'][3]
             lo, hi = bisect.bisect_left(first_keys, top), bisect.bisect_right(first_keys, bottom)
             rights = [j for _, j in by_first[lo:hi] if j != i and touching(item, items[j])]
             if rights:
-                right_of[i] = min(rights, key=lambda j: items[j]['first'][0])
+                right_of[i] = sorted(rights, key=lambda j: items[j]['first'][0])
 
-    def chain(i, step, join):
-        text, seen, j = '', {i}, step[i]
+    def chain(i, first, step, join):
+        text, seen, j = '', {i}, first
         # Keep going only past pieces that are nothing but a decimal point or comma.
         while j is not None and j not in seen and (text == '' or re.fullmatch(r'[.,]+', text)):
             text = join(text, norm(items[j]['text']))
             seen.add(j)
-            j = step[j]
-        return text or None
+            j = (step[j] or [None])[0]
+        return text
 
+    # Every touching neighbour counts (a decorative "·" overlapping closer must not hide a touching digit).
     for i, item in enumerate(items):
-        item['_left'] = chain(i, left_of, lambda acc, piece: piece + acc)
-        item['_right'] = chain(i, right_of, lambda acc, piece: acc + piece)
+        item['_left'] = [chain(i, j, left_of, lambda acc, piece: piece + acc) for j in (left_of[i] or [])] or None
+        item['_right'] = [chain(i, j, right_of, lambda acc, piece: acc + piece) for j in (right_of[i] or [])] or None
 
 
 def joined(items):
@@ -452,20 +457,21 @@ def _joins_number(text: str, start: int, end: int, seams=None) -> bool:
     in any layout order."""
     before_edge = getattr(seams, 'before', {})
     after_edge = getattr(seams, 'after', {})
-    if start in before_edge:
-        left = before_edge[start] or ''
-    else:
-        left = text[max(0, start - 2):start]
-    if end in after_edge:
-        right = after_edge[end] or ''
-    else:
-        right = text[end:end + 2]
-    b1, b2 = left[-1:], left[-2:-1]
-    a1, a2 = right[:1], right[1:2]
-    # ('' means no neighbour; '' must not count as a separator)
-    if text[start].isdigit() and (b1.isdigit() or (b1 != '' and b1 in '.,' and b2.isdigit())):
-        return True
-    return text[end - 1].isdigit() and (a1.isdigit() or (a1 != '' and a1 in '.,' and a2.isdigit()))
+    lefts = (before_edge[start] or []) if start in before_edge else [text[max(0, start - 2):start]]
+    rights = (after_edge[end] or []) if end in after_edge else [text[end:end + 2]]
+    # ('' means no neighbour; '' must not count as a separator). Any touching neighbour that continues the
+    # number is enough.
+    if text[start].isdigit():
+        for left in lefts:
+            b1, b2 = left[-1:], left[-2:-1]
+            if b1.isdigit() or (b1 != '' and b1 in '.,' and b2.isdigit()):
+                return True
+    if text[end - 1].isdigit():
+        for right in rights:
+            a1, a2 = right[:1], right[1:2]
+            if a1.isdigit() or (a1 != '' and a1 in '.,' and a2.isdigit()):
+                return True
+    return False
 
 
 def occurrences(text: str, source: str, seams=None):

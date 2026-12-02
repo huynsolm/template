@@ -713,5 +713,31 @@ def test_neighbour_search_is_line_limited():
     started = time.perf_counter()
     render.link_neighbours(items)
     assert time.perf_counter() - started < 0.25  # every-pair search took about 0.6 s here, line-limited about 0.03 s
-    assert items[1]['_left'] == '0' and items[1]['_right'] == '2' and items[0]['_left'] is None
+    assert items[1]['_left'] == ['0'] and items[1]['_right'] == ['2'] and items[0]['_left'] is None
     assert items[24]['_right'] is None and items[25]['_left'] is None  # line ends do not join the next line
+
+
+# GEMINI fix5 #1: bare-text separators, separators in reversed layouts, and a closer decorative mark
+@pytest.mark.parametrize('name, old, html', [
+    ('bare-dot-node', '<p>3개</p>', '<p><span>1</span>.<span>3개</span></p>'),
+    ('dot-span-value', '<p>320 mm</p>', '<p><span>1</span><span>.</span><span>320 mm</span></p>'),
+    ('reversed-with-dot', '<p>3개</p>', '<div style="display:flex;flex-direction:row-reverse;justify-content:flex-end;gap:0"><span>3개</span><span>.</span><span>1</span></div>'),
+    ('decorative-overlap', '<p>3개</p>', '<p style="position:relative"><span>1</span><span style="position:absolute;left:12px;color:#999">·</span><span>3개</span></p>'),
+])
+def test_split_numbers_are_caught_through_separators_and_overlaps(tmp_path, name, old, html):
+    doc = json.loads((VENT / 'input.json').read_text(encoding='utf-8'))
+    page = make_page(doc).replace(old, html, 1)
+    result = render_doc(tmp_path, VENT, page, name)
+    assert any(e['code'] == 'ADDED_NUMBER' and e['section'] == 'stats-1' for e in result['errors']), result['errors']
+
+
+# GEMINI fix5 #2: a large decorative number behind a value does not join it, whatever the DOM order
+@pytest.mark.parametrize('badge_first', [True, False])
+def test_large_background_number_does_not_join_the_value(tmp_path, badge_first):
+    doc = json.loads((VENT / 'input.json').read_text(encoding='utf-8'))
+    badge = '<span style="position:absolute;left:0;top:0;font-size:120px;line-height:1;color:#767676">01</span>'
+    value = '<p style="position:relative;margin:0;padding-top:40px;padding-left:120px;font-size:24px">320 mm</p>'
+    inner = badge + value if badge_first else value + badge
+    page = make_page(doc).replace('<p>320 mm</p>', f'<div style="position:relative;height:140px">{inner}</div>', 1)
+    result = render_doc(tmp_path, VENT, page, f'bg-{badge_first}')
+    assert not any(e['code'] == 'ADDED_NUMBER' for e in result['errors']), result['errors']
