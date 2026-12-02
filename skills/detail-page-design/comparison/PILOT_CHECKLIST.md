@@ -2,6 +2,15 @@
 
 상세 규칙은 `README.md`와 `../COMPARISON_PLAN.md`. 이 문서는 운영자가 순서대로 체크하는 용도다. 명령은 `skills/detail-page-design/comparison`에서 실행한다(`PY=../../../detail-page-auto/.venv/bin/python`).
 
+## 바로 쓰는 링크 (브랜치 `claude/charming-hypatia-ahzpc7`)
+| 상품 | 붙여넣을 메시지(전체 선택 → 복사) | 첨부할 사진 폴더 |
+|---|---|---|
+| 환기함 `ventilation-box-v3` | [PROMPT.md (raw)](https://raw.githubusercontent.com/huynsolm/template/claude/charming-hypatia-ahzpc7/skills/detail-page-design/comparison/packages/ventilation-box-v3/PROMPT.md) | [images](https://github.com/huynsolm/template/tree/claude/charming-hypatia-ahzpc7/skills/detail-page-design/comparison/packages/ventilation-box-v3/images) |
+| 핸드크림 `hand-cream-v3` | [PROMPT.md (raw)](https://raw.githubusercontent.com/huynsolm/template/claude/charming-hypatia-ahzpc7/skills/detail-page-design/comparison/packages/hand-cream-v3/PROMPT.md) | [images](https://github.com/huynsolm/template/tree/claude/charming-hypatia-ahzpc7/skills/detail-page-design/comparison/packages/hand-cream-v3/images) |
+
+- raw 페이지는 메시지 원문만 보여 준다. 전체 선택해 복사하면 그대로 붙여넣을 수 있다.
+- 사진은 폴더에서 각 파일을 열어 "Download raw file"로 받는다(파일 이름을 바꾸지 않는다). 브랜치가 갱신돼도 패키지 v3 파일은 바뀌지 않는다(바뀌면 버전이 올라감).
+
 ## 0. 시작 전 (한 번)
 - [ ] 세 서비스에서 쓸 모델·모드를 정한다(그날 쓸 수 있는 상위 모델). **화면에 보이는 이름 그대로** 아래 표에 적는다.
 
@@ -12,7 +21,7 @@
   | Gemini | | |
 
 - [ ] 각 서비스의 메모리·맞춤 지시를 끈다(못 끄면 내용을 메모해 제출 때 `--memory on --memory-note "…"`).
-- [ ] 값을 `pilot-config.json`에 넣고 고정한다: `$PY pilot.py lock` (이후 모델 변경 불가)
+- [ ] 값을 넣고 고정한다: 서비스마다 `$PY pilot.py set-model --service <claude|chatgpt|gemini> --model "<화면 모델명>" --mode "<화면 모드>"`, 셋 다 넣었으면 `$PY pilot.py lock` (이후 모델 변경 불가). 값을 Claude에게 알려 주면 대신 넣고 고정한다.
 - [ ] 6개 대화를 **같은 날** 진행한다(모델 업데이트 영향 최소화).
 
 ## 1. 1라운드 — 6개 슬롯, 각각 새 대화

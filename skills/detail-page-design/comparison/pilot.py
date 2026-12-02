@@ -1,6 +1,7 @@
 """Pilot bookkeeping: lock the model choice before the first run, and show which slots are left.
 
-    python pilot.py lock      # after filling services.*.model and .mode in pilot-config.json
+    python pilot.py set-model --service claude --model "<화면 모델명>" --mode "<화면 모드>"   # each service
+    python pilot.py lock      # after every service has its model and mode
     python pilot.py status
 """
 import argparse
@@ -18,6 +19,19 @@ def lock(config_path: Path = CONFIG):
     if empty:
         raise SystemExit(f'정확한 모델명·모드를 먼저 적으세요: {", ".join(empty)}')
     config['locked_at'] = now()
+    write_json(config_path, config)
+    return config
+
+
+def set_model(service: str, model: str, mode: str, config_path: Path = CONFIG):
+    config = read_json(config_path)
+    if config.get('locked_at'):
+        raise SystemExit(f'이미 고정했습니다({config["locked_at"]}). 모델을 바꾸려면 새 pilot_id로 시작하세요.')
+    if service not in config['services']:
+        raise SystemExit(f'서비스는 {", ".join(config["services"])} 중 하나입니다.')
+    if not model.strip() or not mode.strip():
+        raise SystemExit('모델명과 모드를 화면에 보이는 그대로 적으세요.')
+    config['services'][service].update(model=model.strip(), mode=mode.strip())
     write_json(config_path, config)
     return config
 
@@ -46,10 +60,18 @@ def slot_status(config_path: Path = CONFIG, runs: Path = RUNS):
 
 def main(argv=None):
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
-    parser.add_argument('command', choices=['lock', 'status'])
+    parser.add_argument('command', choices=['set-model', 'lock', 'status'])
+    parser.add_argument('--service')
+    parser.add_argument('--model', default='')
+    parser.add_argument('--mode', default='')
     parser.add_argument('--config', type=Path, default=CONFIG)
     parser.add_argument('--runs', type=Path, default=RUNS)
     args = parser.parse_args(argv)
+    if args.command == 'set-model':
+        config = set_model(args.service or '', args.model, args.mode, args.config)
+        empty = [k for k, s in config['services'].items() if not s['model'] or not s['mode']]
+        print(f'{args.service}: {args.model} / {args.mode}' + (f' (아직 비어 있음: {", ".join(empty)})' if empty else ' — 모두 채웠습니다. 이제 lock'))
+        return 0
     if args.command == 'lock':
         config = lock(args.config)
         for key, s in config['services'].items():
