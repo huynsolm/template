@@ -601,9 +601,16 @@ def test_order_badges_with_a_small_gap_are_separate(tmp_path, gap, size):
     ('negative-margin', '<p><span style="margin-right:-4px">1</span><span>3개</span></p>', True),
     ('letter-spacing', '<p style="letter-spacing:4px"><span>1</span><span>3개</span></p>', True),
     ('flex-badge-4px', '<div style="display:flex;gap:4px"><span style="background:#eee">1</span><span>3개</span></div>', False),
-    ('grid-badge', '<div style="display:grid;grid-template-columns:auto auto"><span>01</span><strong>3개</strong></div>', False),
+    ('grid-badge', '<div style="display:grid;grid-template-columns:auto auto;column-gap:12px"><span>01</span><strong>3개</strong></div>', False),
+    # CODEX fix3: what touches on screen joins, whatever the structure; what is visibly apart does not
+    ('flex-gap-0', '<div style="display:flex"><span>1</span><span>3개</span></div>', True),
+    ('flex-contents', '<div style="display:flex"><div style="display:contents"><span>1</span><span>3개</span></div></div>', True),
+    ('hidden-br', '<p><span>1</span><br style="display:none"><span>3개</span></p>', True),
+    ('hidden-space', '<p><span>1</span><span style="display:none"> </span><span>3개</span></p>', True),
+    ('font-size-0-space', '<p style="font-size:0"><span style="font-size:26px">1</span> <span style="font-size:26px">3개</span></p>', True),
+    ('inline-badge-8px', '<p><span style="background:#eee;margin-right:8px">01</span><strong>3개</strong></p>', False),
 ])
-def test_number_joins_follow_the_text_flow_not_pixels(tmp_path, name, html, joined):
+def test_number_joins_follow_what_is_seen(tmp_path, name, html, joined):
     doc = json.loads((VENT / 'input.json').read_text(encoding='utf-8'))
     page = make_page(doc).replace('<p>3개</p>', html, 1)
     result = render_doc(tmp_path, VENT, page, name)

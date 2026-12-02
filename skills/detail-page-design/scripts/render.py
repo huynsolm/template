@@ -246,14 +246,10 @@ COLLECT_JS = r"""
   const blockOf = el => { let e = el;
     while (e && e !== document.body && INLINE.has(getComputedStyle(e).display)) e = e.parentElement;
     e = e || document.body; if (!blockIds.has(e)) blockIds.set(e, ++nextBlock); return blockIds.get(e); };
-  let pendingSpace = false, pendingBreak = false, prevEndsSpace = false;
-  const walker = document.createTreeWalker(document.body, NodeFilter.SHOW_TEXT | NodeFilter.SHOW_ELEMENT);
+  const walker = document.createTreeWalker(document.body, NodeFilter.SHOW_TEXT);
   for (let node; (node = walker.nextNode());) {
-    if (node.nodeType === Node.ELEMENT_NODE) { if (node.tagName === 'BR') pendingBreak = true; continue; }
-    const raw = node.textContent; if (!raw.trim()) { if (raw.length) pendingSpace = true; continue; }
+    const raw = node.textContent; if (!raw.trim()) continue;
     const el = node.parentElement; if (!el || ['STYLE','TITLE','SCRIPT'].includes(el.tagName.toUpperCase()) || !visible(el)) continue;
-    const spaceBefore = pendingSpace || prevEndsSpace || /^\s/.test(raw), breakBefore = pendingBreak;
-    pendingSpace = false; pendingBreak = false; prevEndsSpace = /\s$/.test(raw);
     const range = document.createRange(); range.selectNodeContents(node);
     const all = () => [...range.getClientRects()].filter(r => r.width > 0 && r.height > 0);
     let rects = all(); if (!rects.length) continue;
@@ -289,7 +285,7 @@ COLLECT_JS = r"""
     texts.push({text: raw, section: sec ? sec.getAttribute('data-section') : null, family: s.fontFamily,
       size: parseFloat(s.fontSize), weight: Number(s.fontWeight) || 400, fg, bg, uncertain, clipped, offscreen,
       first: box(rects[0]), last: box(rects[rects.length - 1]), in_svg: !!el.closest('svg'),
-      block: blockOf(el), space_before: spaceBefore, break_before: breakBefore});
+      block: blockOf(el), letter_spacing: parseFloat(s.letterSpacing) || 0});
   }
   window.scrollTo(0, 0);
   const pseudo = [];
@@ -355,17 +351,32 @@ class Report:
                 'visual_checks': self.visual_checks, 'info': self.info}
 
 
+TOUCH_EM = 0.12  # narrower than a word space (about 0.25em): digits this close read as one number
+
+
+def touching(prev: dict, cur: dict) -> bool:
+    """Do two text pieces read as one word on the page? Same line, and the gap between them is narrower than
+    a word space (letter-spacing added, since all letters are that far apart), overlaps included. Judged on
+    the rendered page, so hidden <br>/spaces, margins, flex/grid items or font-size tricks change nothing:
+    what touches on screen joins, what is visibly apart does not."""
+    a, b = prev.get('last'), cur.get('first')
+    if not a or not b:
+        return True
+    height = min(a[3] - a[1], b[3] - b[1])
+    if min(a[3], b[3]) - max(a[1], b[1]) <= 0.5 * height:
+        return False  # not on the same line
+    size = min(prev.get('size', 0), cur.get('size', 0))
+    limit = max(1.5, TOUCH_EM * size) + max(prev.get('letter_spacing', 0), 0)
+    return -size <= b[0] - a[2] <= limit
+
+
 def seam(prev: dict, cur: dict):
     """(same_cell, touching) for two consecutive text nodes.
     same_cell: both lie in one block container (paragraph, table cell, list item…), so a source string may run
-    across them (inline spans, <br>). touching: same cell and nothing between them, not even a space or <br>,
-    so digits on both sides form one number ("<span>1</span><span>3개</span>" reads "13개" whatever the
-    letter-spacing, margins or inline-block). Flex/grid items and table cells are separate cells, so an order
-    badge next to a value never joins it."""
-    if 'block' not in prev or 'block' not in cur:
-        return True, True
-    same = prev['block'] == cur['block']
-    return same, same and not cur.get('space_before') and not cur.get('break_before')
+    across them (inline spans, <br>); flex/grid items and table cells are cells of their own.
+    touching: they read as one word on screen, so digits on both sides form one number."""
+    same = prev.get('block') == cur.get('block') if 'block' in prev and 'block' in cur else True
+    return same, touching(prev, cur)
 
 
 def joined(items):
