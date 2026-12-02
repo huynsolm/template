@@ -14,6 +14,7 @@
 - 재검수(v3): `REVIEW_REQUEST_SKILL_V3.md`, 사용자 명령 `/review:skill-v3 <검수자 이름>` — 결과는 `SKILL_REVIEW_<검수자 이름>_V3.md`.
 - v3 반영 확인: `REVIEW_REQUEST_SKILL_V3_FIX.md`, 사용자 명령 `/review:skill-v3-fix <검수자 이름>` — 결과는 `SKILL_REVIEW_<검수자 이름>_V3_FIX.md`.
 - v3 반영 확인 2: `REVIEW_REQUEST_SKILL_V3_FIX2.md`, 사용자 명령 `/review:skill-v3-fix2 <검수자 이름>` — 결과는 `SKILL_REVIEW_<검수자 이름>_V3_FIX2.md`.
+- 확인 검수 5: `REVIEW_REQUEST_SKILL_V3_FIX5.md`, 사용자 명령 `/review:skill-v3-fix5 <검수자 이름>` — 결과는 `SKILL_REVIEW_<검수자 이름>_V3_FIX5.md`.
 
 ## 서비스 비교 실험
 - Gemini는 비교 실험의 참가 서비스다. 실험 중(A 트랙)에는 이 저장소 설정이 아니라 `skills/detail-page-design/comparison/packages/*/PROMPT.md`를 Gemini 웹 새 대화에 그대로 보낸다. 절차: `skills/detail-page-design/comparison/README.md`.
