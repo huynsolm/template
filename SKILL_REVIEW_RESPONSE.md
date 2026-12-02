@@ -102,3 +102,25 @@
 - `portable/instructions.md` → `portable-v1.1`: 인라인 SVG(글자·외부 참조 없이) 허용, `alt`는 `<img alt>`(화면 캡션 선택), 그림자는 `drop-shadow`·`box-shadow`만. 같은 내용을 `SKILL.md`, `references/design-principles.md`, `references/input-format.md`에도 반영.
 - 패키지 `ventilation-box-v3`, `hand-cream-v3` 생성, 사용 전인 v2 폐기, `pilot-config.json` 갱신. v2 대비 PROMPT.md 차이는 위 지시·단어·참고 기준 문장뿐.
 - 회귀 테스트 `test_v3_claim_words_and_instruction_rules`. 전체 `41 passed`.
+
+---
+
+# v3 재검수 반영 — SKILL_REVIEW_GEMINI_V3.md(`5f20bc8`), SKILL_REVIEW_CODEX_V3.md(`d643afd`)
+
+두 보고서 모두 판정 "조건부", Critical 0건. 지적은 모두 검사기·도구 코드로 해소했고 **고정 패키지 v3(`PROMPT.md`, 지시문, 참고 기준)는 바뀌지 않았다**(MANIFEST 해시 일치 확인).
+
+| # | 지적 | 판단 | 반영 | 회귀 테스트 |
+|---|---|---|---|---|
+| GEMINI V3-1 | `<span>01</span><strong>50 mL</strong>`이 `0150mL`로 붙어 `ADDED_NUMBER` 오탐 | 맞음 | 텍스트 노드의 화면 위치를 수집해, 서로 다른 요소의 글자는 **같은 줄에 붙어 있을 때만**(간격 ≤ 글자 크기의 0.35배) 이어진 것으로 본다. 함께 찾은 결함: 이웃 글자가 없을 때 `'' in '.,'`가 참이 되어 숫자 경계를 잘못 판정하던 조건을 고침 | `test_separate_elements_do_not_join_numbers_but_glued_ones_do`(붙어 있는 `1`+`3개`는 여전히 오류) |
+| GEMINI V3-2, CODEX #5 | `QUICK CHECK`→`KC`, `OF DAILY`→`FDA`, `BACKCASE`→`KC`; 부정 표시가 다른 문장의 부정어에 붙음 | 맞음 | 표현 후보를 화면 글자(공백 포함)에서 찾고 영문 단어는 단어 경계에서만. 부정 표시는 각 일치 위치가 속한 문장 기준. 후보 단어는 화면 표기 그대로 기록(`No. 1`) | `test_latin_claim_words_need_word_boundaries_and_negation_is_per_match` |
+| GEMINI V3-3 | SP2 공통 값 `가상 사양`이 주석 `가상 사양이며…` 안의 글자로 채워져 누락 통과 | 맞음 | 구간 안에서 긴 필수 문구가 먼저 자기 글자를 차지한 뒤 짧은 칸을 센다 | `test_common_value_inside_the_note_does_not_count` |
+| CODEX V3 #2 | 행끼리 값을 맞바꿔도 칸 개수가 같아 통과 | 맞음(자동 판정 한계) | 행마다 다른 칸이 원래 행 순서(또는 열 순서)로 나오는지 확인. 어느 쪽도 아니면 `SPEC_ROW_LINK` 경고 + 사람 확인 항목(창의적 배치와 구분할 수 없어 오류가 아닌 사람 판정) | `test_swapped_spec_values_are_flagged_for_a_person` |
+| GEMINI V3-4 | SVG `<image href>`가 사진 검사에서 빠짐 | 맞음 | SVG `<image>`를 사진으로 수집(`data:` 오류, 입력 외 사진 오류) | `test_svg_images_and_svg_text` |
+| CODEX V3 #4 | SVG 안 글자가 라벨로만 기록되고 오류가 아님 | 맞음(지시문 v1.1과 불일치) | SVG 안 `<text>`, `<title>`, `<desc>` 글자는 `SVG_TEXT` 오류 | 같은 테스트 |
+| GEMINI V3-5, CODEX V3 #1 | `feedback.py`가 검사 후 바뀐 `check-report.json`을 그대로 사용, 수정본 렌더링 실패 시 중단, 보고서에 렌더링 실패 미표시 | 맞음 | 피드백 전에 `verify_attempt`로 검사 때 기록한 해시와 대조(다르면 재검사 요구). 수정본을 렌더링하지 못한 시도는 정해진 한 줄. 보고서 표에 "렌더링 실패"와 라운드 경고 | `test_feedback_requires_the_recorded_check_and_handles_render_failure` |
+| GEMINI V3-6, CODEX V3 #3 | `srcset` 공백 변경·쉼표 포함 원격 URL 손상, data URL, 따옴표 없는 속성, `<style>` 안 CSS 주석 | 맞음 | `srcset`은 URL 글자만 바꾸고 원격·data 후보가 있으면 통째로 그대로. 따옴표 없는 속성 지원. CSS 주석 보존 | `test_path_fixes_keep_srcset_text_and_handle_unquoted_attributes` |
+| GEMINI V3-7, CODEX V3 #6 | README "6단계" 오기, 계획서 "할인·가격", SVG `<title>` 규칙 불일치 | 맞음 | README 5단계로, 계획서 "할인·판촉", `<title>`은 `SVG_TEXT` 오류로 검사와 지시문 일치 | — |
+| GEMINI V3-8 | `-3개` 음수 기호 미구분 | 한계로 둠 | 공백을 지운 비교라 `- 3개`(목록 기호)와 구분할 수 없음. 계획서에 한계로 명시 | — |
+
+- 새 테스트 7개는 직전 코드(`ad30461`)에서 모두 실패하고 수정 후 통과한다. 전체 `48 passed`(Linux·Chromium 158).
+- `COMPARISON_PLAN.md` v0.6에 규칙 반영(요소 경계, 긴 문구 우선, 행 연결 경고, SVG 규칙, 피드백 조건).

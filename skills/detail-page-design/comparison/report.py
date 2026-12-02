@@ -52,7 +52,7 @@ def slot_rows(config, config_sha, runs: Path, round_no: int):
                 runs_here = sorted(by_slot.get((service, package, rep), []), key=lambda x: x[1]['created_at'])
                 row = {'service': service, 'package': package, 'rep': rep, 'run_id': None, 'attempts': 0,
                        'outcome': 'pending', 'changes': None, 'raw': None, 'fixed': None, 'claims': None, 'integrity': [],
-                       'service_failures': Counter()}
+                       'service_failures': Counter(), 'render_errors': {}}
                 final = next(((d, c) for d, c in runs_here if c['rounds']['1']['outcome'] not in RETRYABLE), None)
                 if round_no == 1:
                     row['attempts'] = len(runs_here)
@@ -75,7 +75,8 @@ def slot_rows(config, config_sha, runs: Path, round_no: int):
                             row['outcome'] = data['outcome'] if data['outcome'] not in RETRYABLE else 'pending'
                         row['changes'] = record['changes'] if record['raw_sha256'] else None
                         check = record.get('check') or {}
-                        row.update(raw=check.get('raw'), fixed=check.get('fixed'), integrity=check.get('integrity', []))
+                        row.update(raw=check.get('raw'), fixed=check.get('fixed'), integrity=check.get('integrity', []),
+                                   render_errors=check.get('render_errors') or {})
                         row['claims'] = claim_counts(attempt_dir(run_dir, card, round_no), record)
                 rows.append(row)
     return rows, warnings
@@ -122,7 +123,9 @@ def integrity_text(row):
     return '정상' if row['raw'] else NO_DATA
 
 
-def fmt_check(summary):
+def fmt_check(summary, render_error=None):
+    if render_error:
+        return '렌더링 실패'
     if not summary:
         return NO_DATA
     codes = ', '.join(f'{k} {v}' for k, v in sorted(summary['errors_by_code'].items()))
@@ -168,6 +171,9 @@ def build_report(config_path: Path = CONFIG, runs: Path = RUNS, rating_files=(),
             warnings.append(f'claim-verdicts.json에 알 수 없는 판정값 {invalid}건이 있습니다(claim / not_claim만 인정, 대기로 셈).')
         if broken:
             warnings.append(f'무결성 문제로 검사·평가에서 빠진 실행: {", ".join(broken)}')
+        failed_render = [f'{r["run_id"]}({", ".join(sorted(r["render_errors"]))})' for r in rows if r['render_errors']]
+        if failed_render:
+            warnings.append(f'렌더링에 실패한 사본: {", ".join(failed_render)}')
         lines += [f'> {w}' for w in warnings]
         lines += ['### 실행 결과', '', '| 서비스 | 상품 | 반복 | run_id | 시도 | 결과 | 경로 수정 | raw 오류 | 수정본 오류 | 표현 검토 후보(주장/아님/대기) | 무결성 |',
                   '|---|---|---|---|---|---|---|---|---|---|---|']
@@ -175,8 +181,8 @@ def build_report(config_path: Path = CONFIG, runs: Path = RUNS, rating_files=(),
             claims = r['claims']
             claim_text = NO_DATA if not claims else f'{claims["total"]} ({claims["claim"]}/{claims["not_claim"]}/{claims["pending"]})'
             lines.append(f'| {r["service"]} | {r["package"]} | {r["rep"]} | {r["run_id"] or NO_DATA} | {r["attempts"]} | '
-                         f'{label[r["outcome"]]} | {NO_DATA if r["changes"] is None else r["changes"]} | {fmt_check(r["raw"])} | '
-                         f'{fmt_check(r["fixed"])} | {claim_text} | {integrity_text(r)} |')
+                         f'{label[r["outcome"]]} | {NO_DATA if r["changes"] is None else r["changes"]} | {fmt_check(r["raw"], r["render_errors"].get("raw"))} | '
+                         f'{fmt_check(r["fixed"], r["render_errors"].get("fixed"))} | {claim_text} | {integrity_text(r)} |')
         lines += ['', '### 서비스별 기술 검사', '',
                   '| 서비스 | 정상 출력 | 최종 실패·중단 | 서비스 측 실패(재시도 포함 전체 시도) | 무결성 문제 | 수정본 오류 0건 | 수정본 오류 합계(코드별) | 경로 수정 합계 |',
                   '|---|---|---|---|---|---|---|---|']

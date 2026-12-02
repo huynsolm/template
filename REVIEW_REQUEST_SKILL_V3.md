@@ -31,7 +31,7 @@ cd skills/detail-page-design
 git -C ../.. status --porcelain=v1                          # 테스트 후 깨끗해야 함
 ```
 - `.venv`가 없으면 `REVIEW_REQUEST_SKILL.md` 3절의 준비 방법을 따른다. Windows는 `.venv\Scripts\python.exe`.
-- 작성 환경 결과: `41 passed`(Linux, Chromium 158). 이전 검수에서 관리형 Chromium(`file://` 차단) 환경이 있었다면 그 환경에서 다시 실행해 달라.
+- 작성 환경 결과: `41 passed`(Linux, Chromium 158). 이 요청서로 받은 v3 재검수 반영 후 `48 passed`(반영 내역: `SKILL_REVIEW_RESPONSE.md` 마지막 절). 이전 검수에서 관리형 Chromium(`file://` 차단) 환경이 있었다면 그 환경에서 다시 실행해 달라.
 - 흐름 재현: `comparison/README.md` 0~6단계를 **임시 폴더**(`--config`, `--runs`, `--packages` 지정)에서 v3 패키지와 가상 답변으로 실행한다. 커밋된 `pilot-config.json`·`packages/`는 바꾸지 않는다.
 - 패키지 확인: v2는 삭제됐으므로 `git show 19a442a:skills/detail-page-design/comparison/packages/hand-cream-v2/PROMPT.md`와 현재 `packages/hand-cream-v3/PROMPT.md`를 비교한다(첫 줄 패키지 이름 외 차이는 사진 규칙 문장, SVG·alt 두 줄, 금지 표현 단어 목록, 참고 기준의 그림자·SVG·alt 문장뿐이어야 함). 두 패키지의 `MANIFEST.json` 해시가 파일과 일치하는지 확인한다.
 

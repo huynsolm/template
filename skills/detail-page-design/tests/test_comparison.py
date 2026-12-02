@@ -186,7 +186,7 @@ def test_round2_continues_the_same_conversation_with_rule_based_feedback(env):
         run_submit(env, answer(make_page(env['doc'])), round_no=2, run_id=run_id)
     check_run.check(run_id, env['runs'], env['packages'])
     run_dir = common.find_run(run_id, env['runs'])
-    text = feedback.build_feedback(run_dir)
+    text = feedback.build_feedback(run_dir, env['packages'])
     assert text.startswith('[자동 검사 결과 — feedback-v1]') and '[CONTRAST]' in text and text.rstrip().endswith('다시 보내 주세요.')
     assert 'STEP' in text  # the low-contrast label itself
     with pytest.raises(SystemExit, match='same-conversation'):
@@ -206,7 +206,7 @@ def test_feedback_for_missing_html_uses_the_same_layout(env):
     pilot.lock(env['config'])
     run_submit(env, '코드 없이 설명만 드립니다.')
     run_dir = common.find_run(cards(env)[0]['run_id'], env['runs'])
-    text = feedback.build_feedback(run_dir)
+    text = feedback.build_feedback(run_dir, env['packages'])
     assert '1. HTML 코드 블록이 없습니다.' in text and text.rstrip().endswith('다시 보내 주세요.')
 
 

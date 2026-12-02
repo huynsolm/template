@@ -166,23 +166,25 @@ def apply_allowed_fixes(raw: str, image_names):
         return value
 
     def css_urls(css):
-        return re.sub(r'(url\(\s*["\']?)([^"\')]+)(["\']?\s*\))',
-                      lambda m: m.group(1) + image_value(m.group(2)) + m.group(3), css, flags=re.I)
+        def urls(chunk):
+            return re.sub(r'(url\(\s*["\']?)([^"\')]+)(["\']?\s*\))',
+                          lambda m: m.group(1) + image_value(m.group(2)) + m.group(3), chunk, flags=re.I)
+        # CSS comments stay byte for byte, like HTML comments.
+        return ''.join(part if part.startswith('/*') else urls(part) for part in re.split(r'(/\*.*?\*/)', css, flags=re.S))
 
     def srcset(value):
-        parts = []
-        for candidate in value.split(','):
-            bits = candidate.strip().split(None, 1)
-            if bits:
-                bits[0] = image_value(bits[0])
-            parts.append(' '.join(bits))
-        return ', '.join(parts)
+        # A srcset with a remote or data: candidate (whose URL may contain commas) is left as it is. Otherwise
+        # only the URL characters of each candidate change; spaces and descriptors are kept.
+        if re.search(r'(^|,)\s*(?:[a-z][a-z0-9+.-]*:|//)', value, re.I):
+            return value
+        return re.sub(r'(^|,)(\s*)([^\s,]+)', lambda m: m.group(1) + m.group(2) + image_value(m.group(3)), value)
 
     def tag(token):
         name = re.match(r'<\s*([a-zA-Z][\w:-]*)', token).group(1).lower()
 
         def attribute(m):
-            prefix, attr, quote, value = m.group(1), m.group(2).lower(), m.group(3), m.group(4)
+            prefix, attr = m.group(1), m.group(2).lower()
+            quote, value = (m.group(3), m.group(4)) if m.group(3) else ('', m.group(5))
             if attr == 'src':
                 value = image_value(value)
             elif attr == 'srcset':
@@ -195,7 +197,9 @@ def apply_allowed_fixes(raw: str, image_names):
                 value = css_urls(value)
             return f'{prefix}{quote}{value}{quote}'
 
-        return re.sub(r'(\s(src|srcset|href|xlink:href|style)\s*=\s*)(["\'])(.*?)\3', attribute, token, flags=re.I | re.S)
+        # Quoted values, or unquoted ones (<img src=/x/a.png>) as HTML allows.
+        return re.sub(r'(\s(src|srcset|href|xlink:href|style)\s*=\s*)(?:(["\'])(.*?)\3|([^\s"\'=<>`]+))',
+                      attribute, token, flags=re.I | re.S)
 
     def fix(part):
         out, pos = [], 0

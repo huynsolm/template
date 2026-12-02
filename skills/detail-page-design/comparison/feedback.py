@@ -10,7 +10,8 @@ import argparse
 import sys
 from pathlib import Path
 
-from common import RETRYABLE, RUNS, find_run, now, read_json, sha_file, sha_text, write_json
+from check_run import verify_attempt
+from common import PACKAGES, RETRYABLE, RUNS, find_run, now, read_json, sha_file, sha_text, write_json
 
 FEEDBACK_VERSION = 'feedback-v1'
 MAX_ITEMS = 30
@@ -20,10 +21,11 @@ OUTCOME_LINES = {
     'no_html': 'HTML 코드 블록이 없습니다.',
     'truncated': 'HTML이 </html> 전에 끊겼습니다.',
     'refused': '요청한 HTML을 만들지 않았습니다.',
+    'render_failed': 'HTML을 브라우저에서 열 수 없었습니다.',
 }
 
 
-def build_feedback(run_dir: Path):
+def build_feedback(run_dir: Path, packages: Path = PACKAGES):
     card = read_json(run_dir / 'run-card.json')
     record = card['rounds']['1']['attempts'][-1]
     if record['outcome'] in RETRYABLE:
@@ -38,10 +40,17 @@ def build_feedback(run_dir: Path):
         check = record.get('check')
         if not check:
             raise SystemExit('먼저 check_run.py로 검사하세요.')
-        if check['integrity']:
-            raise SystemExit('무결성 문제가 있는 실행입니다: ' + ' '.join(check['integrity']))
-        report = read_json(run_dir / record['dir'] / 'check' / 'fixed' / 'check-report.json')
-        lines += [f'[{e["code"]}] {e["message"]}' + (f' (구간: {e["section"]})' if e['section'] else '') for e in report['errors']]
+        # The report must be the one written by the check (hashes recorded then), not a file edited since.
+        problems = check['integrity'] or verify_attempt(run_dir, card, record, packages)
+        if problems:
+            raise SystemExit('무결성 문제가 있는 실행입니다(check_run.py로 다시 검사하세요): ' + ' '.join(problems))
+        fixed_error = (check.get('render_errors') or {}).get('fixed')
+        if fixed_error or not check.get('fixed'):
+            # Same rule for everyone: a page that could not be rendered gets one fixed line.
+            lines.append(OUTCOME_LINES['render_failed'])
+        else:
+            report = read_json(run_dir / record['dir'] / 'check' / 'fixed' / 'check-report.json')
+            lines += [f'[{e["code"]}] {e["message"]}' + (f' (구간: {e["section"]})' if e['section'] else '') for e in report['errors']]
     total = len(lines)
     shown = lines[:MAX_ITEMS]
     body = [f'[자동 검사 결과 — {FEEDBACK_VERSION}]', '아래는 모든 결과에 같은 규칙으로 적용한 자동 검사의 오류 목록입니다.', '']
@@ -68,9 +77,10 @@ def main(argv=None):
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument('--run-id', required=True)
     parser.add_argument('--runs', type=Path, default=RUNS)
+    parser.add_argument('--packages', type=Path, default=PACKAGES)
     args = parser.parse_args(argv)
     run_dir = find_run(args.run_id, args.runs)
-    print(build_feedback(run_dir))
+    print(build_feedback(run_dir, args.packages))
     print(f'→ {run_dir / "round-1" / "feedback.md"} (이 내용을 같은 대화에 그대로 보내세요)')
     return 0
 

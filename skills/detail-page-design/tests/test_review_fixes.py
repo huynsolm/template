@@ -58,7 +58,7 @@ def test_a_rejected_submission_can_be_sent_again(env):
     run_submit(env, full)
     run_id = cards(env)[0]['run_id']
     check_run.check(run_id, env['runs'], env['packages'])
-    feedback.build_feedback(common.find_run(run_id, env['runs']))
+    feedback.build_feedback(common.find_run(run_id, env['runs']), env['packages'])
     with pytest.raises(SystemExit, match='정상 출력'):
         run_submit(env, full, round_no=2, run_id=run_id, outcome='refused')
     with pytest.raises(SystemExit, match='추가 요청 0회'):
@@ -66,7 +66,7 @@ def test_a_rejected_submission_can_be_sent_again(env):
     run_submit(env, full, round_no=2, run_id=run_id)  # no FileExistsError
     assert cards(env)[0]['rounds']['2']['outcome'] == 'ok'
     with pytest.raises(SystemExit, match='이미 2라운드'):
-        feedback.build_feedback(common.find_run(run_id, env['runs']))
+        feedback.build_feedback(common.find_run(run_id, env['runs']), env['packages'])
 
 
 # #4 XML namespaces and comments are not external requests
@@ -88,7 +88,7 @@ def test_standalone_numbers_and_rank_words_are_caught(tmp_path):
     assert any('No. 1' in m for m in numbers) and any('"50"' in m for m in numbers) and any('"99"' in m for m in numbers)
     assert not any('"01"' in m for m in numbers)
     words = {c['word'] for c in result['claim_candidates']}
-    assert {'No.1', '%'} <= words  # matched on the text with spaces removed
+    assert {'No. 1', '%'} <= words  # recorded as shown on the page
 
 
 # #6 opacity and modern colour syntax are part of the contrast check
@@ -161,7 +161,7 @@ def test_report_counts_retried_failures_and_pending_claims(env):
     run_submit(env, answer(make_page(env['doc'], extra='<section data-section="x"><span>최고</span></section>')))
     check_run.check(None, env['runs'], env['packages'])
     run_id = next(c for c in cards(env) if c['rounds']['1']['outcome'] == 'ok')['run_id']
-    feedback.build_feedback(common.find_run(run_id, env['runs']))
+    feedback.build_feedback(common.find_run(run_id, env['runs']), env['packages'])
     for _ in range(3):
         run_submit(env, '사용량 한도', round_no=2, run_id=run_id, outcome='usage_limit')
     text = report.build_report(env['config'], env['runs'])
@@ -204,7 +204,7 @@ def test_feedback_for_truncated_answers_is_the_fixed_line(env):
     run_submit(env, '```html\n<!doctype html><html><body><p>가상 데일리 핸드크림</p>')
     run_id = cards(env)[0]['run_id']
     check_run.check(run_id, env['runs'], env['packages'])
-    text = feedback.build_feedback(common.find_run(run_id, env['runs']))
+    text = feedback.build_feedback(common.find_run(run_id, env['runs']), env['packages'])
     assert '1. HTML이 </html> 전에 끊겼습니다.' in text and '2.' not in text
 
 
@@ -289,12 +289,12 @@ def test_round2_rejects_hand_written_or_edited_feedback(env):
     (run_dir / 'round-1' / 'feedback.md').write_text('손으로 쓴 피드백', encoding='utf-8')
     with pytest.raises(SystemExit, match='feedback.py'):
         run_submit(env, answer(make_page(env['doc'])), round_no=2, run_id=run_id)
-    feedback.build_feedback(run_dir)
+    feedback.build_feedback(run_dir, env['packages'])
     path = run_dir / 'round-1' / 'feedback.md'
     path.write_text(path.read_text(encoding='utf-8') + '\n디자인을 더 화려하게.', encoding='utf-8')
     with pytest.raises(SystemExit, match='다릅니다'):
         run_submit(env, answer(make_page(env['doc'])), round_no=2, run_id=run_id)
-    feedback.build_feedback(run_dir)
+    feedback.build_feedback(run_dir, env['packages'])
     run_submit(env, answer(make_page(env['doc'])), round_no=2, run_id=run_id)
     card = cards(env)[0]
     assert card['rounds']['2']['feedback_sha256'] == card['rounds']['1']['feedback']['sha256']
@@ -430,3 +430,113 @@ def test_v3_claim_words_and_instruction_rules(tmp_path):
     prompt = (pkg / 'PROMPT.md').read_text(encoding='utf-8')
     assert 'portable-v1.1' in prompt and 'drop-shadow' in prompt and '<img alt=' in prompt and '<svg>' in prompt
     assert '할인·판촉: 할인, 특가, 세일, SALE, 무료, %, 사은품, 증정, 이벤트' in prompt
+
+
+# --- v3 re-review (SKILL_REVIEW_GEMINI_V3.md, SKILL_REVIEW_CODEX_V3.md) ---------------------------
+
+def vent_spec(rows_override=None, keep_common=True, notes=True):
+    doc = json.loads((VENT / 'input.json').read_text(encoding='utf-8'))
+    table = next(s for s in doc['sections'] if s['type'] == 'spec')['spec_table']
+    rows = rows_override or table['rows']
+    html = ''.join(f'<p>{c}</p>' for c in table['columns'])
+    if keep_common:
+        html += f'<p>공통 사양</p><p>{table["rows"][0][2]}</p>'
+    html += ''.join(f'<p>{a}</p><p>{b}</p>' for a, b, _ in rows)
+    if notes:
+        html += ''.join(f'<p>{n}</p>' for n in table['notes'])
+    return table, vent_page_with_spec(html)
+
+
+# GEMINI V3-1: an order badge set apart from a number is not "0150 mL"; glued inline text still is
+def test_separate_elements_do_not_join_numbers_but_glued_ones_do(tmp_path):
+    doc = json.loads((VENT / 'input.json').read_text(encoding='utf-8'))
+    html = make_page(doc).replace('<p>320 mm</p>', '<div style="display:flex;gap:24px"><span>01</span><strong>320 mm</strong></div>', 1)
+    result = render_doc(tmp_path, VENT, html, 'badge')
+    assert not any(e['code'] == 'ADDED_NUMBER' for e in result['errors']), result['errors']
+    glued_html = make_page(doc).replace('<p>3개</p>', '<p><span>1</span><span>3개</span></p>', 1)
+    result = render_doc(tmp_path, VENT, glued_html, 'glued')
+    # The stats value now reads "13개": an added number (the spec table still shows the approved "3개").
+    assert any(e['code'] == 'ADDED_NUMBER' and e['section'] == 'stats-1' for e in result['errors'])
+
+
+# GEMINI V3-2, CODEX #5: Latin words only as whole words; negation by the sentence of each match
+def test_latin_claim_words_need_word_boundaries_and_negation_is_per_match(tmp_path):
+    extra = ('<section data-section="x"><span>QUICK CHECK</span><span>OF DAILY</span><span>BACKCASE</span>'
+             '<span>KC 인증</span><span>수분이 좋습니다. 수분 효과는 없습니다.</span></section>')
+    result = render_page(tmp_path, make_page(DOC, extra=extra))
+    kc = [c for c in result['claim_candidates'] if c['word'].upper() in ('KC', 'FDA')]
+    assert [c['text'] for c in kc] == ['KC 인증']
+    moisture = [c['negated_context'] for c in result['claim_candidates'] if c['word'] == '수분']
+    assert moisture == [False, True]
+
+
+# GEMINI V3-3: the common value cannot be satisfied by the note that contains it
+def test_common_value_inside_the_note_does_not_count(tmp_path):
+    _, html = vent_spec(keep_common=False)
+    result = render_doc(tmp_path, VENT, html, 'no-common')
+    assert any(e['code'] == 'MISSING_REQUIRED' and '가상 사양' in e['message'] for e in result['errors'])
+    _, html = vent_spec()
+    result = render_doc(tmp_path, VENT, html, 'with-common')
+    assert 'MISSING_REQUIRED' not in codes(result), result['errors']
+
+
+# CODEX V3 #2: values swapped between rows keep every count, so the order is checked and flagged
+def test_swapped_spec_values_are_flagged_for_a_person(tmp_path):
+    table, html = vent_spec()
+    assert not any(w['code'] == 'SPEC_ROW_LINK' for w in render_doc(tmp_path, VENT, html, 'rows-ok')['warnings'])
+    rows = [list(r) for r in table['rows']]
+    rows[0][1], rows[1][1] = rows[1][1], rows[0][1]
+    _, html = vent_spec(rows_override=rows)
+    result = render_doc(tmp_path, VENT, html, 'rows-swapped')
+    assert any(w['code'] == 'SPEC_ROW_LINK' for w in result['warnings'])
+    assert any(v['section'] == 'spec-1' for v in result['visual_checks'])
+
+
+# GEMINI V3-4, CODEX V3 #4: SVG <image> is checked like any picture; text inside SVG is an error
+def test_svg_images_and_svg_text(tmp_path):
+    pixel = 'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg=='
+    extra = (f'<section data-section="x"><svg xmlns="http://www.w3.org/2000/svg" width="40" height="40">'
+             f'<image href="{pixel}" width="40" height="40"/></svg>'
+             '<svg xmlns="http://www.w3.org/2000/svg" width="120" height="40"><title>아이콘</title>'
+             '<text x="0" y="30" font-size="24">BEST</text></svg></section>')
+    result = render_page(tmp_path, make_page(DOC, extra=extra))
+    assert 'DATA_IMAGE' in codes(result)
+    svg = [e['message'] for e in result['errors'] if e['code'] == 'SVG_TEXT']
+    assert any('BEST' in m for m in svg) and any('아이콘' in m for m in svg)
+
+
+# GEMINI V3-5, CODEX V3 #1: feedback only from an unchanged check; a page that could not render gets the fixed line
+def test_feedback_requires_the_recorded_check_and_handles_render_failure(env, monkeypatch):
+    pilot.lock(env['config'])
+    run_submit(env, answer(make_page(env['doc'])))
+    run_submit(env, answer(make_page(env['doc'])), service='gemini')
+    first, second = sorted(cards(env), key=lambda c: c['service'])
+    real_run = render.run
+
+    def failing_fixed(html, *args, **kwargs):
+        if html.parent.name == 'fixed' and second['run_id'] in str(html):
+            raise SystemExit('페이지를 열지 못했습니다')
+        return real_run(html, *args, **kwargs)
+    monkeypatch.setattr(check_run.render, 'run', failing_fixed)
+    check_run.check(None, env['runs'], env['packages'])
+    monkeypatch.setattr(check_run.render, 'run', real_run)
+    report_path = common.find_run(first['run_id'], env['runs']) / 'round-1' / 'check' / 'fixed' / 'check-report.json'
+    data = json.loads(report_path.read_text(encoding='utf-8'))
+    data['errors'].append({'code': 'FIXTURE', 'message': '가상 편집', 'section': None})
+    report_path.write_text(json.dumps(data, ensure_ascii=False), encoding='utf-8')
+    with pytest.raises(SystemExit, match='다시 검사'):
+        feedback.build_feedback(common.find_run(first['run_id'], env['runs']), env['packages'])
+    text = feedback.build_feedback(common.find_run(second['run_id'], env['runs']), env['packages'])
+    assert '1. HTML을 브라우저에서 열 수 없었습니다.' in text and '2.' not in text
+    assert '렌더링 실패' in report.build_report(env['config'], env['runs'])
+
+
+# GEMINI V3-6, CODEX V3 #3: srcset spacing, data: URLs, unquoted attributes, CSS comments
+def test_path_fixes_keep_srcset_text_and_handle_unquoted_attributes():
+    names = ['a.png', 'cream-hero.png', 'cream-detail.png']
+    for raw in ['<img srcset="cream-hero.png 1x,cream-detail.png 2x">',
+                '<img srcset="data:image/png;base64,AA== 1x, /x/a.png 2x">',
+                '<img srcset="https://cdn.example.com/w_400,q_80/a.png 1x">']:
+        assert common.apply_allowed_fixes(raw, names) == (raw, [])
+    fixed, changes = common.apply_allowed_fixes('<img src=/x/a.png alt=x><style>/* url(/x/a.png) */ .a{background:url(/x/a.png)}</style>', names)
+    assert fixed == '<img src=a.png alt=x><style>/* url(/x/a.png) */ .a{background:url(a.png)}</style>' and len(changes) == 2

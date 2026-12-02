@@ -273,8 +273,10 @@ COLLECT_JS = r"""
     if (!uncertain) { bg = [255,255,255,1]; for (const c of layers.reverse()) bg = blend(c, bg); }
     let fg = parse(s.color); fg[3] *= opacityOf(el); if (bg && fg[3] < 1) fg = blend(fg, bg);
     const sec = el.closest('[data-section]');
+    const box = q => [q.left + window.scrollX, q.top + window.scrollY, q.right + window.scrollX, q.bottom + window.scrollY];
     texts.push({text: raw, section: sec ? sec.getAttribute('data-section') : null, family: s.fontFamily,
-      size: parseFloat(s.fontSize), weight: Number(s.fontWeight) || 400, fg, bg, uncertain, clipped, offscreen});
+      size: parseFloat(s.fontSize), weight: Number(s.fontWeight) || 400, fg, bg, uncertain, clipped, offscreen,
+      first: box(rects[0]), last: box(rects[rects.length - 1]), in_svg: !!el.closest('svg')});
   }
   window.scrollTo(0, 0);
   const pseudo = [];
@@ -289,9 +291,14 @@ COLLECT_JS = r"""
       if (s.filter !== 'none' && !onlyShadow(s.filter)) out.push('filter: ' + s.filter);
       if (s.mixBlendMode !== 'normal') out.push('mix-blend-mode: ' + s.mixBlendMode); }
     return out; };
+  const svgTitles = [...document.querySelectorAll('svg title, svg desc')].map(e => e.textContent.trim()).filter(Boolean);
   const images = [];
   for (const el of document.querySelectorAll('*')) {
     const s = getComputedStyle(el); const urls = [];
+    if (el.tagName.toLowerCase() === 'image' && el.closest('svg')) {  // SVG <image href>: a picture like <img>
+      const href = (el.href && el.href.baseVal) || el.getAttribute('href') || el.getAttribute('xlink:href');
+      if (href) urls.push({src: new URL(href, document.baseURI).href, broken: false});
+    }
     if (el.tagName === 'IMG') urls.push({src: el.currentSrc || el.src, broken: !(el.complete && el.naturalWidth > 0),
       natural: [el.naturalWidth, el.naturalHeight], box: [el.clientWidth, el.clientHeight], fit: s.objectFit});
     for (const m of s.backgroundImage.matchAll(/url\("?([^")]+)"?\)/g)) urls.push({src: m[1], broken: false});
@@ -300,7 +307,7 @@ COLLECT_JS = r"""
         section: sec ? sec.getAttribute('data-section') : null})); }
   }
   const loaded = [...document.fonts].filter(f => f.status === 'loaded').map(f => f.family.replace(/["']/g, ''));
-  return {texts, pseudo, images, loaded: [...new Set(loaded)],
+  return {texts, pseudo, images, svgTitles, loaded: [...new Set(loaded)],
           width: document.documentElement.scrollWidth, height: document.documentElement.scrollHeight};
 }
 """
@@ -335,29 +342,68 @@ class Report:
                 'visual_checks': self.visual_checks, 'info': self.info}
 
 
-def _joins_number(text: str, start: int, end: int) -> bool:
-    """Would text[start:end] be part of a longer number? ("3개" inside "13개", "2.4" inside "12.4")"""
-    before = text[start - 1] if start > 0 else ''
-    after = text[end] if end < len(text) else ''
-    if text[start].isdigit() and (before.isdigit() or (before in '.,' and start > 1 and text[start - 2].isdigit())):
+def glued(prev: dict, cur: dict) -> bool:
+    """Do two consecutive text nodes read as one word on the page (same line, next to each other)?
+    "<span>1</span><span>3개</span>" inline reads "13개"; a "01" badge set apart from "50 mL" does not."""
+    a, b = prev.get('last'), cur.get('first')
+    if not a or not b:
         return True
-    return text[end - 1].isdigit() and (after.isdigit() or (after in '.,' and end + 1 < len(text) and text[end + 1].isdigit()))
+    height = min(a[3] - a[1], b[3] - b[1])
+    same_line = min(a[3], b[3]) - max(a[1], b[1]) > 0.5 * height
+    gap = b[0] - a[2]
+    return same_line and -2 <= gap <= 0.35 * max(prev.get('size', 0), cur.get('size', 0))
 
 
-def occurrences(text: str, source: str):
+def joined(items):
+    """Normalised text of consecutive text nodes, and for every node start after the first whether it is
+    glued to the node before it."""
+    text, seams = '', {}
+    for i, item in enumerate(items):
+        if i:
+            seams[len(text)] = glued(items[i - 1], item)
+        text += norm(item['text'])
+    return text, seams
+
+
+def _joins_number(text: str, start: int, end: int, seams=None) -> bool:
+    """Would text[start:end] be part of a longer number? ("3개" inside "13개", "2.4" inside "12.4")
+    Characters across a seam between two separate elements on the page do not count."""
+    seams = seams or {}
+    before = text[start - 1] if start > 0 and seams.get(start, True) else ''
+    after = text[end] if end < len(text) and seams.get(end, True) else ''
+    # (before/after are '' when there is no joined neighbour; '' must not count as a separator)
+    if text[start].isdigit() and (before.isdigit() or (before != '' and before in '.,' and start > 1 and text[start - 2].isdigit())):
+        return True
+    return text[end - 1].isdigit() and (after.isdigit() or (after != '' and after in '.,' and end + 1 < len(text) and text[end + 1].isdigit()))
+
+
+def occurrences(text: str, source: str, seams=None):
     """Start positions of source in text, not counting matches that sit inside a longer number."""
     index = text.find(source)
     while index != -1:
-        if not _joins_number(text, index, index + len(source)):
+        if not _joins_number(text, index, index + len(source), seams):
             yield index
         index = text.find(source, index + 1)
 
 
-def count_occurrences(text: str, source: str) -> int:
-    return sum(1 for _ in occurrences(text, source))
+def count_occurrences(text: str, source: str, seams=None) -> int:
+    return sum(1 for _ in occurrences(text, source, seams))
 
 
-def covered_mask(nodes, doc):
+def consume_counts(text: str, keys, seams=None):
+    """How often each key appears in text when longer keys take their characters first: "가상 사양" inside
+    the note "가상 사양이며 …" belongs to the note and does not count as the table cell."""
+    taken = bytearray(len(text))
+    counts = Counter()
+    for key in sorted(set(keys), key=len, reverse=True):
+        for index in occurrences(text, key, seams):
+            if not any(taken[index:index + len(key)]):
+                taken[index:index + len(key)] = b'\x01' * len(key)
+                counts[key] += 1
+    return counts
+
+
+def covered_mask(nodes, doc, seams=None):
     """Which characters of the page text belong to an occurrence of a whole source string.
 
     A short designer label that merely appears *inside* a source sentence somewhere else on the page
@@ -378,7 +424,7 @@ def covered_mask(nodes, doc):
                 if node == source:
                     mask[start:start + len(node)] = b'\x01' * len(node)
             continue
-        for index in occurrences(page, source):
+        for index in occurrences(page, source, seams):
             mask[index:index + len(source)] = b'\x01' * len(source)
     return page, mask, starts
 
@@ -396,34 +442,60 @@ def uncovered_segments(node, start, mask):
         yield segment
 
 
-def negated(text: str, word: str) -> bool:
-    """Is there a negation in the same sentence as the word (not just anywhere in the element)?"""
-    for sentence in re.split(r'(?<=[.!?。])\s+|\n', text):
-        if norm(word).lower() in norm(sentence).lower() and NEGATION.search(sentence):
-            return True
+SENTENCE = re.compile(r'[^.!?。\n]+[.!?。]?')
+
+
+def word_pattern(word: str):
+    """Regex for a claim word in the shown text. Latin words (KC, FDA, BEST, No. 1) only as whole words, so
+    "QUICK CHECK" or "BACKCASE" do not give "KC"; Korean words and symbols anywhere."""
+    if word == 'No. 1':
+        return re.compile(r'(?<![A-Za-z])No\.?\s*1(?!\d)', re.I)
+    if re.fullmatch(r'[A-Za-z]+', word):
+        return re.compile(rf'(?<![A-Za-z]){re.escape(word)}(?![A-Za-z])', re.I)
+    return re.compile(re.escape(word), re.I)
+
+
+def negated(text: str, start: int) -> bool:
+    """Is there a negation in the sentence that holds the match at this offset?"""
+    for sentence in SENTENCE.finditer(text):
+        if sentence.start() <= start < sentence.end():
+            return bool(NEGATION.search(sentence.group(0)))
     return False
 
 
 def claim_candidates(segment, item, report):
-    for kind, pattern in CLAIM_KINDS.items():
-        for match in re.finditer(pattern, segment, re.I):
-            report.claim_candidates.append({
-                'kind': kind, 'word': match.group(0), 'text': item['text'].strip(), 'section': item['section'],
-                'negated_context': negated(item['text'], match.group(0)),
-                'verdict': None,  # filled by a person: 'claim' | 'not_claim'
-            })
+    """Claim words in text the designer added. Matched on the shown text (with spaces), and only words
+    whose spelling also lies in this added segment, so approved wording around it is never a candidate."""
+    text = item['text']
+    folded = segment.lower()
+    for kind, words in CLAIM_WORDS.items():
+        for word in words:
+            if norm(word).lower() not in folded:
+                continue
+            for match in word_pattern(word).finditer(text):
+                report.claim_candidates.append({
+                    'kind': kind, 'word': match.group(0), 'text': text.strip(), 'section': item['section'],
+                    'negated_context': negated(text, match.start()),
+                    'verdict': None,  # filled by a person: 'claim' | 'not_claim'
+                })
 
 
 def classify_text(data, doc, report):
     for rule in data['pseudo']:
         report.error('PSEUDO_CONTENT', f'CSS content로 넣은 글자: {rule["selector"]} {{content: {rule["content"]}}} — 검사할 수 없으므로 HTML 글자로 쓰세요.')
+    for title in data.get('svgTitles', []):
+        report.error('SVG_TEXT', f'SVG 안의 글자(<title>/<desc>): "{title[:30]}" — 글자는 HTML로 쓰세요.')
+    for item in data['texts']:
+        if item.get('in_svg'):
+            report.error('SVG_TEXT', f'SVG 안의 글자(<text>): "{item["text"].strip()[:30]}" — 글자는 HTML로 쓰세요.', item['section'])
     if not doc:
         return
     ratings = {item['rating'] for s in doc.get('sections', []) if s.get('type') == 'review' for item in s['items']}
     review_ids = {s.get('id') for s in doc.get('sections', []) if s.get('type') == 'review'}
     marked = any(item['section'] for item in data['texts'])
     nodes = [norm(item['text']) for item in data['texts']]
-    _, mask, starts = covered_mask(nodes, doc)
+    _, seams = joined(data['texts'])
+    _, mask, starts = covered_mask(nodes, doc, seams)
     for item, node, start in zip(data['texts'], nodes, starts):
         segments = list(uncovered_segments(node, start, mask))
         whole = len(segments) == 1 and segments[0] == node
@@ -447,29 +519,68 @@ def classify_text(data, doc, report):
                 report.added_text.append({'text': shown, 'section': item['section']})
 
 
+def in_order(text: str, seams, sequence) -> bool:
+    """Do the keys appear one after another in this order?"""
+    position = 0
+    for key in sequence:
+        found = next((i for i in occurrences(text, key, seams) if i >= position), None)
+        if found is None:
+            return False
+        position = found + len(key)
+    return True
+
+
+def spec_rows_linked(doc, sections, report):
+    """Swapping values between two rows keeps every cell count. The varying cells must therefore appear
+    row by row (or column by column for a transposed table); if neither order holds, a person checks."""
+    for section in doc.get('sections', []):
+        table = section.get('spec_table') if section.get('type') == 'spec' else None
+        sid = section.get('id')
+        if not table or len(table['rows']) < 2 or sid not in sections:
+            continue
+        text, seams = sections[sid]
+        rows = table['rows']
+        varying = [i for i in range(len(table['columns'])) if len({norm(row[i]) for row in rows}) > 1]
+        by_row = [norm(row[i]) for row in rows for i in varying]
+        by_column = [norm(row[i]) for i in varying for row in rows]
+        if not (in_order(text, seams, by_row) or in_order(text, seams, by_column)):
+            report.warn('SPEC_ROW_LINK', '사양표 칸이 원래 행(또는 열) 순서로 나오지 않습니다. 행끼리 값이 바뀌지 않았는지 사람이 확인하세요.', sid)
+            report.visual_checks.append({'text': '사양표 행 연결', 'section': sid, 'why': '칸 순서로 행 연결을 확인할 수 없음 — 원래 사양표와 행별로 대조'})
+
+
 def coverage(data, doc, report):
-    page = norm(''.join(item['text'] for item in data['texts']))
-    by_section = defaultdict(str)
+    page, page_seams = joined(data['texts'])
+    grouped = defaultdict(list)
     for item in data['texts']:
-        by_section[item['section']] += norm(item['text'])
-    present = set(by_section) - {None}
+        grouped[item['section']].append(item)
+    sections = {sid: joined(items) for sid, items in grouped.items()}
+    present = set(sections) - {None}
     # Required items: product name and price anywhere; spec/notice/review items inside their own section,
     # as many times as the source lists them (a spec row cannot be dropped because its value is shown elsewhere).
+    # Within a section, longer required strings claim their characters first.
     needed = Counter((label, norm(text), sid) for label, text, sid in required_items(doc))
     shown_text = {norm(t): t for _, t, _ in required_items(doc)}
+    section_counts = {}
+    for sid in {sid for _, _, sid in needed if sid}:
+        if sid in sections:
+            text, seams = sections[sid]
+            section_counts[sid] = consume_counts(text, [key for _, key, s in needed if s == sid], seams)
     for (label, key, sid), count in needed.items():
         scoped = sid if sid and present else None
-        found = count_occurrences(by_section.get(scoped, '') if scoped else page, key)
+        if scoped:
+            found = section_counts.get(sid, Counter())[key]
+        else:
+            found = count_occurrences(page, key, page_seams)
         if found < count:
             where = f'구간 {sid}에 ' if scoped else '페이지에 '
             report.error('MISSING_REQUIRED', f'{label}이(가) {where}{count}번 있어야 하는데 {found}번입니다: "{shown_text[key][:60]}"', scoped)
     staged = staged_count(doc)
-    if staged and count_occurrences(page, norm(STAGED_LABEL)) < staged:
+    if staged and count_occurrences(page, norm(STAGED_LABEL), page_seams) < staged:
         report.error('MISSING_STAGED_LABEL', f'연출 이미지 {staged}장에 "{STAGED_LABEL}" 표시가 모두 있어야 합니다.')
     # Every other approved string must be on the page too: a rewritten sentence shows up as missing + added text.
     seen = set(shown_text)
     for label, text in source_strings(doc):
-        if norm(text) not in seen and not count_occurrences(page, norm(text)):
+        if norm(text) not in seen and not count_occurrences(page, norm(text), page_seams):
             seen.add(norm(text))
             message = f'입력 문구가 페이지에 없습니다(바뀌었거나 빠짐, {label}): "{text[:60]}"'
             if WARN_ONLY_MISSING.search(label):
@@ -481,6 +592,7 @@ def coverage(data, doc, report):
         # instructions require data-section on every section.
         report.error('NO_SECTION_MARKS', 'data-section 표시가 없어 사양표·구매 안내 위치와 구간별 누락을 확인할 수 없습니다. 각 섹션에 data-section="<id>"를 붙이세요.')
         return
+    spec_rows_linked(doc, sections, report)
     for section in doc.get('sections', []):
         if section.get('id') not in present:
             report.warn('MISSING_SECTION', f'data-section="{section.get("id")}"({section.get("type")}) 구간이 페이지에 없습니다.')
