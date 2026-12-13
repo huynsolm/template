@@ -166,9 +166,12 @@ M8-A(`CODEX_TASK_M8A.md`)는 새 테마 4종에만 적용한다. 기존 테마 3
   - 숫자 띠 괄호 설명은 역할 `note`(1줄)로 `items.N.value`에 측정(`{n}` = `data-index`), 섹션 합계에 포함.
   - v2 템플릿용 가공 데이터(`split`)는 사본에만 넣어 `input.json`은 공개 스키마 그대로.
   - `Targets.groups`가 있으면 groups를 이은 목록이 items와 같아야 한다(스키마 검증).
-- 재검수 2(`M9_REVIEW_2.md`) 반영: v2 결과에 `render_revision`(`render.V2_RENDER_REVISION`, 현재 `v2-r2`)을 기록하고 `render.snapshot_is_current`로 판정한다. `bundle_matches`(재개·미리보기·다운로드·내보내기)와 일괄 승인 조회(`batch._approval_is_current`, 승인 번들 manifest 확인)가 같은 판정을 쓴다. **v2 템플릿·CSS·측정·색 규칙을 바꾸면 이 값을 올린다.** 옛 결과는 지우지 않고 새 미리보기·재승인을 요구한다. v1은 영향 없음.
+- 재검수 2(`M9_REVIEW_2.md`) 반영: v2 결과에 `render_revision`(`render.V2_RENDER_REVISION`, 현재 `v2-r3`)을 기록하고 `render.snapshot_is_current`로 판정한다. `bundle_matches`(재개·미리보기·다운로드·내보내기)와 일괄 승인 조회(`batch._approval_is_current`, 승인 번들 manifest 확인)가 같은 판정을 쓴다. **v2 템플릿·CSS·측정·색 규칙을 바꾸면 이 값을 올린다.** 옛 결과는 지우지 않고 새 미리보기·재승인을 요구한다. v1은 영향 없음.
 - 최종 확인(`M9_REVIEW_3.md`): 통과. Minor 권고(갤러리 썸네일 캐시 키에 렌더 규칙 버전 누락)는 v2 캐시 키에 `V2_RENDER_REVISION`을 넣어 반영(v1 키 유지).
-- 테스트 `tests/test_m9.py`. 기존 테스트 변경: readiness(가격 권장), app 테마 변경 테스트는 v1 classic 정책 확인용이라 v1 고정. 캡처 `--m9-only`. 검수 요청 `CODEX_REVIEW_M9.md`.
+- v2 디자인 고도화(`v2-r3`, `palette-2`, `ui-ux-pro-max-skill` 스타일 반영):
+  - `core/palette.py`: 보색성 급변 대신 인접 톤(`hue=0.055`, studio-soft tint `mix(..., 0.88)`)으로 그라데이션을 다듬고 단색 표면 보조 변수(`--brand-soft`, `--brand-line`, `--surface-tint`) 추가. AA 21곳 대비 검사·브랜드 원색 보존·제한 구간 규칙은 그대로.
+  - `templates/v2/catalog.css`·`themes/*.css`: 7개 테마 전체 구간에 고유 시각 시스템 적용(modern 벤토·소프트 카드, natural 에디토리얼 매거진·헤어라인, industrial 스위스 그리드 카탈로그, bold 고대비 에디토리얼, impact 포스터·오프셋 섀도, minimal 모노크롬 갤러리, classic 정통 카탈로그). 둥근 카드의 굵은 상·좌 테두리 모서리 왜곡을 내부 포인트 바로 교체, `.section-label` 좌우 표시선 `currentColor` 상속, `GALLERY`·`REVIEWS` 라벨 추가. v1·classic v1 불변.
+- 테스트 `tests/test_m9.py`·`tests/test_m9_colors.py`·`tests/test_m9_review.py`. 기존 테스트 변경: readiness(가격 권장), app 테마 변경 테스트는 v1 classic 정책 확인용이라 v1 고정. 캡처 `--m9-only`. 검수 요청 `CODEX_REVIEW_M9.md`.
 
 ## 제품과 현재 흐름
 

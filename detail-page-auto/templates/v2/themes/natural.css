@@ -1,8 +1,43 @@
-.theme-natural .hero .photo{padding:48px 96px 0;background:var(--hero-panel-bg,var(--background))}
-.theme-natural .hero .photo img{border-radius:320px 320px 0 0;aspect-ratio:1/1}
-.theme-natural .hero .copy{text-align:center}
-.theme-natural .hero h1{margin-left:auto;margin-right:auto}
-.theme-natural .keyspec{border-top:1px solid var(--text)}
-.theme-natural .feature,.theme-natural .case-grid article,.theme-natural .notice-box,.theme-natural .notes{border-radius:var(--radius);overflow:hidden}
-.theme-natural .chips li{border-radius:999px}
-.theme-natural .pain h2,.theme-natural .solution h2{text-align:center}
+.theme-natural .section-label{justify-content:center;letter-spacing:.24em}
+.theme-natural .section-label::before,.theme-natural .section-label::after{content:'';width:28px;height:1px;background:currentColor;flex:0 0 auto}
+.theme-natural h2{text-align:center;line-height:1.3}
+.theme-natural .hero .photo{padding:52px 92px 8px;background:var(--hero-panel-bg,var(--background))}
+.theme-natural .hero .photo img{border-radius:340px 340px 0 0;aspect-ratio:1/1}
+.theme-natural .hero .copy{text-align:center;padding:44px 56px 12px}
+.theme-natural .hero h1{margin-left:auto;margin-right:auto;line-height:1.24}
+.theme-natural .hero .sub{max-width:640px;margin-left:auto;margin-right:auto}
+.theme-natural .hero .price{border-radius:999px;background:transparent;border:1px solid var(--brand-line,var(--border));padding:7px 26px}
+.theme-natural .stats{padding:24px 56px 88px}
+.theme-natural .keyspec{border-top:1px solid var(--text);border-bottom:1px solid var(--border)}
+.theme-natural .keyspec>div{text-align:center;padding:26px 20px}
+.theme-natural .keyspec>div:nth-child(odd){padding-right:24px}
+.theme-natural .keyspec>div:nth-child(even){padding-left:24px}
+.theme-natural .keyspec>div:nth-last-child(-n+2){border-bottom:0}
+.theme-natural .pain-list{gap:0;border-top:1px solid var(--border)}
+.theme-natural .pain-list li{background:transparent;border:0;border-bottom:1px solid var(--border);padding:26px 16px 26px 80px}
+.theme-natural .pain-list li::before{left:8px;background:transparent;border:1px solid var(--brand-line,var(--border));border-radius:50%;color:var(--brand-text);font-weight:700}
+.theme-natural .solution{padding:116px 64px}
+.theme-natural .solution img{border-radius:24px}
+.theme-natural .feature{border-radius:24px;overflow:hidden;border:1px solid var(--border)}
+.theme-natural .feature .num{font-family:var(--font-heading),serif;font-weight:700;border-bottom:1px solid var(--brand-line,var(--border));padding-bottom:6px;align-self:flex-start}
+.theme-natural .feature:not(.has-image) .text{text-align:center;align-items:center;padding:40px 48px}
+.theme-natural .feature:not(.has-image) .text::before{display:none}
+.theme-natural .feature:not(.has-image) .num{align-self:center}
+.theme-natural .structure .diagram{border-radius:24px;background:var(--background);padding:40px}
+.theme-natural .parts>div::before{background:var(--background);border:1px solid var(--brand-text);color:var(--brand-text);font-family:var(--font-heading),serif;font-weight:700}
+.theme-natural .chips li{border-radius:999px;background:var(--background);border:1px solid var(--border)}
+.theme-natural .photo-grid figure:first-child img{border-radius:240px 240px 20px 20px}
+.theme-natural .photo-grid img{border-radius:20px}
+.theme-natural .steps li:first-child{border-top:1px solid var(--text)}
+.theme-natural .steps .num{font-family:var(--font-heading),serif;font-weight:700;color:var(--brand-text)}
+.theme-natural .case-grid article{border-radius:22px;padding:44px 32px 34px}
+.theme-natural .case-grid article::before{height:2px;width:36px}
+.theme-natural .reviews blockquote{border-radius:22px;text-align:center;padding:44px 48px}
+.theme-natural .reviews blockquote::before{margin:0 auto 20px;height:1px;width:44px}
+.theme-natural .spec .common{border-radius:20px;overflow:hidden}
+.theme-natural .spec-table th{border-top:1px solid var(--text)}
+.theme-natural .notes{border-radius:20px}
+.theme-natural .notes::before{width:2px}
+.theme-natural .qa h3::before{background:transparent;border:1px solid var(--brand-line,var(--border));border-radius:50%;color:var(--brand-text);font-family:var(--font-heading),serif}
+.theme-natural .notice-box{border-radius:24px;text-align:center;padding:52px 48px 44px}
+.theme-natural .notice-box::before{left:50%;transform:translateX(-50%);height:2px}

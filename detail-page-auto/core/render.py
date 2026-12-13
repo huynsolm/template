@@ -43,7 +43,8 @@ DEFAULT_DESIGN_VERSION = 2
 # Raise whenever v2 templates, CSS, measurement or colour rules change what a v2 render shows or
 # checks. Older v2 renders are kept but are no longer reused as current previews or approvals.
 # r2: M9 review fixes (title-band text colours, key-spec note measurement, version-aware policy).
-V2_RENDER_REVISION = 'v2-r2'
+# r3: Editorial v2 craft upgrade (distinct 7-theme visual systems, refined palette harmony).
+V2_RENDER_REVISION = 'v2-r3'
 
 
 def snapshot_is_current(snapshot: dict) -> bool:
@@ -69,7 +70,8 @@ def expected_contrast_policy(theme_id: str, design_version: int) -> str:
     return 'aa' if design_version == 2 else load_theme(theme_id).contrast_policy
 # Design v2 section labels (English, 15px, the existing label exception).
 V2_LABELS = {'pain': 'CHECK', 'solution': 'SOLUTION', 'features': 'FEATURES', 'structure': 'STRUCTURE',
-             'targets': 'FOR', 'how_to': 'HOW TO', 'cases': 'CASES', 'spec': 'SPECIFICATION', 'faq': 'FAQ'}
+             'targets': 'FOR', 'gallery': 'GALLERY', 'how_to': 'HOW TO', 'cases': 'CASES',
+             'review': 'REVIEWS', 'spec': 'SPECIFICATION', 'faq': 'FAQ'}
 
 
 def v2_styles(theme_id: str, design, variables: str, bundled_fonts: bool) -> tuple[str, str]:

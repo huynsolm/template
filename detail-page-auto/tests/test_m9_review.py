@@ -218,3 +218,33 @@ def test_gallery_thumbnail_follows_the_v2_render_revision(tmp_path, monkeypatch)
     before = gallery_thumbnail(v1, 'classic')
     monkeypatch.setattr(core.render, 'V2_RENDER_REVISION', 'v2-other')
     assert gallery_thumbnail(v1, 'classic') == before
+
+
+def test_v2_r3_palette_harmony_and_surface_tokens():
+    import colorsys
+    import core.palette as palette
+    import core.render as render_mod
+    from core.themes import theme_styles
+    assert render_mod.V2_RENDER_REVISION == 'v2-r3'
+    assert palette.VERSION == 'palette-2'
+    brand = '#305b46'
+    derived = palette.secondary_colors(brand)
+    h1 = colorsys.rgb_to_hls(*palette._rgb(brand))[0]
+    h2 = colorsys.rgb_to_hls(*palette._rgb(derived['partner']))[0]
+    hue_diff = min(abs(h1 - h2), 1 - abs(h1 - h2))
+    assert hue_diff <= 0.08  # analogous partner, never a jarring complementary jump
+    styles = theme_styles('modern', brand, policy='aa')
+    scheme = palette.color_scheme('modern', brand, styles['resolved_colors'])
+    for token in ('--brand-soft:', '--brand-line:', '--surface-tint:'):
+        assert token in scheme['variables']
+
+
+def test_v2_r3_gallery_and_review_labels_render_cleanly(tmp_path):
+    def with_review(facts):
+        facts['reviews'] = [{'text': '가상 테스트 후기 문구입니다.', 'rating': 5, 'source': '가상', 'permission_confirmed': True}]
+    bundle = render(rich_document(with_review), ROOT / 'samples', tmp_path, theme='modern', design_version=2)
+    html = (bundle / 'page.html').read_text(encoding='utf-8')
+    assert '<div class="section-label">GALLERY</div>' in html
+    assert '<div class="section-label">REVIEWS</div>' in html
+    assert read_json(bundle / 'manifest.json')['render_revision'] == 'v2-r3'
+

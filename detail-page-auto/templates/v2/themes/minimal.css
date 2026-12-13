@@ -1,3 +1,38 @@
-.theme-minimal .pain,.theme-minimal .features,.theme-minimal .targets,.theme-minimal .cases{background:var(--alternate)}
-.theme-minimal .pain-list li{border:1px solid var(--border)}
-.theme-minimal .feature{border:1px solid var(--border)}
+.theme-minimal section{padding:104px 64px;border-top:1px solid var(--border)}
+.theme-minimal section.hero,.theme-minimal section.stats,.theme-minimal section.solution,.theme-minimal section.image,.theme-minimal section.notice{border-top:0}
+.theme-minimal .section-label{letter-spacing:.26em}
+.theme-minimal .section-label::before,.theme-minimal .section-label::after{width:20px;height:1px}
+.theme-minimal .hero .photo{padding:48px 64px 8px}
+.theme-minimal .hero .copy{padding:44px 64px 12px}
+.theme-minimal .hero .price{background:transparent;border:0;border-bottom:1.5px solid var(--text);border-radius:0;padding:4px 0}
+.theme-minimal .stats{padding:28px 64px 88px}
+.theme-minimal .keyspec{border-top:1px solid var(--text)}
+.theme-minimal .pain,.theme-minimal .features,.theme-minimal .targets,.theme-minimal .cases{background:var(--background)}
+.theme-minimal .pain-list{gap:0;border-top:1px solid var(--border)}
+.theme-minimal .pain-list li{border:0;border-bottom:1px solid var(--border);padding:26px 8px 26px 68px;background:transparent}
+.theme-minimal .pain-list li::before{left:0;width:44px;background:transparent;color:var(--brand-text);border-radius:0;justify-content:flex-start}
+.theme-minimal .feature{border:0;border-top:1px solid var(--border);margin:0;padding:36px 0}
+.theme-minimal .feature:last-child{border-bottom:1px solid var(--border)}
+.theme-minimal .feature .text{padding:8px 0 8px 40px}
+.theme-minimal .feature.has-image:nth-of-type(even) .text{padding:8px 40px 8px 0}
+.theme-minimal .feature:not(.has-image) .text{padding:8px 0}
+.theme-minimal .feature:not(.has-image) .text::before{display:none}
+.theme-minimal .structure .diagram{background:var(--background);border:1px solid var(--border);padding:40px}
+.theme-minimal .parts>div::before{background:transparent;border:1px solid var(--border);color:var(--brand-text)}
+.theme-minimal .chips li{border-radius:0;border:1px solid var(--border);background:transparent}
+.theme-minimal .steps li:first-child{border-top:1px solid var(--text)}
+.theme-minimal .case-grid article{border:0;border-top:1px solid var(--text);padding:28px 0 12px;background:transparent}
+.theme-minimal .case-grid article::before{display:none}
+.theme-minimal .reviews blockquote{background:transparent;border:0;border-top:1px solid var(--border);border-bottom:1px solid var(--border);padding:36px 0}
+.theme-minimal .reviews blockquote::before{height:1px;width:36px}
+.theme-minimal .spec .common{background:var(--background);color:var(--text);border-top:1px solid var(--text);border-bottom:1px solid var(--text)}
+.theme-minimal .spec .common>div+div{border-left:1px solid var(--border)}
+.theme-minimal .spec .common dt{color:var(--muted)}
+.theme-minimal .spec-table th{border-top:1px solid var(--text);border-bottom:1px solid var(--text)}
+.theme-minimal .spec-table tbody tr:nth-child(odd){background:transparent}
+.theme-minimal .notes{background:transparent;border:1px solid var(--border);padding:28px 32px 28px 42px}
+.theme-minimal .notes::before{width:2px}
+.theme-minimal .qa h3::before{background:transparent;color:var(--brand-text);border-radius:0;justify-content:flex-start}
+.theme-minimal .notice{padding:0 64px 104px}
+.theme-minimal .notice-box{background:transparent;border:1px solid var(--border);padding:44px 40px 36px}
+.theme-minimal .notice-box::before{height:1px}

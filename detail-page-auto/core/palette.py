@@ -15,7 +15,7 @@ MODES = ('solid', 'tone', 'duo')
 MODE_NAMES = {'solid': '단색', 'tone': '같은 계열 그라데이션', 'duo': '두 색 그라데이션'}
 THEME_DEFAULT_MODE = {'classic': 'tone', 'minimal': 'tone', 'natural': 'tone', 'industrial': 'tone',
                       'bold': 'duo', 'modern': 'duo', 'impact': 'duo'}
-VERSION = 'palette-1'
+VERSION = 'palette-2'
 MINIMUM = 4.5
 SAMPLES = 21   # points checked along each gradient, ends included
 
@@ -45,10 +45,14 @@ def lowest_contrast(text: str, stops: list[str]) -> float:
 
 
 def secondary_colors(brand: str, secondary: str | None = None) -> dict:
-    """Colours derived from the brand colour; a given secondary replaces the computed partner."""
-    return {'light': shift(brand, light=0.07), 'deep': shift(brand, light=-0.13),
-            'partner': secondary or shift(brand, hue=0.15, light=-0.03, saturation=0.08),
-            'tint': shift(brand, light=0.55, saturation=-0.15)}
+    """Colours derived from the brand colour; a given secondary replaces the computed partner.
+
+    Uses subtle analogous shifts and studio-soft tints instead of high-contrast complementary jumps.
+    """
+    return {'light': shift(brand, hue=-0.015, light=0.06, saturation=-0.02),
+            'deep': shift(brand, hue=0.018, light=-0.11, saturation=0.03),
+            'partner': secondary or shift(brand, hue=0.055, light=-0.07, saturation=-0.04),
+            'tint': mix(brand, '#ffffff', 0.88)}
 
 
 def _fit(area: str, text: str, stops: list[str], adjustments: list, checks: list, minimum=MINIMUM):
@@ -87,6 +91,9 @@ def color_scheme(theme_id: str, brand: str, colors: dict, mode: str | None = Non
     secondary = secondary.lower() if secondary else None
     derived = secondary_colors(brand, secondary)
     adjustments, checks, gradients, variables = [], [], {}, {}
+    variables['brand-soft'] = mix(brand, colors['background'], 0.90)
+    variables['brand-line'] = mix(brand, colors['border'], 0.55)
+    variables['surface-tint'] = mix(brand, colors['background'], 0.95)
     on_brand = colors.get('on-brand', '#ffffff')
     if mode == 'solid':
         key = [brand]
@@ -96,26 +103,29 @@ def color_scheme(theme_id: str, brand: str, colors: dict, mode: str | None = Non
         key = [brand, derived['partner']]
     text, key = _fit('key-message', on_brand, key, adjustments, checks)
     gradients['key-message'] = key
-    variables['key-bg'] = key[0] if len(key) == 1 else f'linear-gradient(120deg, {key[0]} 0%, {key[-1]} 100%)'
+    variables['key-bg'] = key[0] if len(key) == 1 else f'linear-gradient(135deg, {key[0]} 0%, {key[-1]} 100%)'
     variables['on-key'] = text
     if mode != 'solid':
-        # Behind the photo only (no text): a soft tint, photos themselves are untouched.
+        # Behind the photo only (no text): a studio-soft wash, photos themselves are untouched.
         panel = [derived['tint'], colors['background']]
         gradients['hero-photo-panel'] = panel
-        variables['hero-panel-bg'] = f'linear-gradient(170deg, {panel[0]} 0%, {panel[1]} 100%)'
+        variables['hero-panel-bg'] = f'linear-gradient(180deg, {panel[0]} 0%, {panel[1]} 100%)'
     if theme_id == 'bold':
-        band = [colors['text']] if mode == 'solid' else [colors['text'], derived['deep'] if mode == 'tone' else shift(derived['partner'], light=-0.12)]
+        band = ([colors['text']] if mode == 'solid'
+                else [colors['text'], shift(derived['deep'], light=-0.04) if mode == 'tone'
+                      else shift(derived['partner'], light=-0.14, saturation=-0.05)])
         band_text, band = _fit('hero-copy', colors['background'], band, adjustments, checks)
         gradients['hero-copy'] = band
-        variables['hero-band-bg'] = band[0] if len(band) == 1 else f'linear-gradient(135deg, {band[0]} 0%, {band[-1]} 100%)'
+        variables['hero-band-bg'] = band[0] if len(band) == 1 else f'linear-gradient(145deg, {band[0]} 0%, {band[-1]} 100%)'
         variables['on-hero-band'] = band_text
         stats = [brand] if mode == 'solid' else ([derived['light'], derived['deep']] if mode == 'tone' else [brand, derived['partner']])
         stats_text, stats = _fit('key-specs', on_brand, stats, adjustments, checks)
         gradients['key-specs'] = stats
-        variables['stats-band-bg'] = stats[0] if len(stats) == 1 else f'linear-gradient(120deg, {stats[0]} 0%, {stats[-1]} 100%)'
+        variables['stats-band-bg'] = stats[0] if len(stats) == 1 else f'linear-gradient(135deg, {stats[0]} 0%, {stats[-1]} 100%)'
         variables['on-stats-band'] = stats_text
     if theme_id == 'impact':
-        band = [colors['alternate']] if mode == 'solid' else [colors['alternate'], shift(colors['alternate'], hue=-0.05, light=-0.07, saturation=0.1)]
+        band = ([colors['alternate']] if mode == 'solid'
+                else [colors['alternate'], shift(colors['alternate'], hue=-0.012, light=-0.04, saturation=0.03)])
         band_text, band = _fit('hero-copy', colors['text'], band, adjustments, checks)
         gradients['hero-copy'] = band
         variables['hero-band-bg'] = band[0] if len(band) == 1 else f'linear-gradient(135deg, {band[0]} 0%, {band[-1]} 100%)'
