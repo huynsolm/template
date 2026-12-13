@@ -1,0 +1,13 @@
+style_id,default_brand,bg_base,bg_alt,bg_tint_mode,bg_dark_mode,ink_base,ink_muted,accent_shift_deg,border_alpha,hero_surface,solution_surface,spec_surface,texture_css
+oliveyoung-editorial,#C47E71,#FFFDFB,#F7F1EC,warm-tint,brand-deep,#231D1A,#5C504A,35,0.16,tint,dark,base,"radial-gradient(circle at 85% 15%, rgba(196,126,113,0.12), transparent 55%)"
+wadiz-story-impact,#2563EB,#FFFFFF,#F3F5F9,cool-tint,brand-deep,#161B24,#4B5565,180,0.14,dark,brand-deep,alt,"linear-gradient(180deg, rgba(15,23,42,0.03) 0%, transparent 100%)"
+apple-clean-tech,#1D4ED8,#FFFFFF,#F4F6FA,neutral-tint,charcoal-deep,#111418,#4B525E,165,0.12,base,dark,alt,"radial-gradient(rgba(17,20,24,0.06) 1px, transparent 1px)"
+musinsa-lookbook,#18181B,#FFFFFF,#F5F4F0,paper-tint,charcoal-deep,#141414,#525252,25,0.18,base,dark,base,"linear-gradient(90deg, rgba(20,20,20,0.04) 1px, transparent 1px)"
+b2b-swiss-blueprint,#35655B,#F9FAFB,#EDF1F3,cool-tint,brand-deep,#141C1E,#47555C,195,0.22,dark,alt,base,"linear-gradient(rgba(20,28,30,0.045) 1px, transparent 1px), linear-gradient(90deg, rgba(20,28,30,0.045) 1px, transparent 1px)"
+organic-botanical,#4D7C5D,#FCFBF7,#F2EFE6,warm-tint,brand-deep,#22261F,#535A4E,40,0.16,tint,dark,base,"radial-gradient(circle at 18% 20%, rgba(77,124,93,0.09), transparent 50%)"
+pop-commerce-poster,#E05A2B,#FFFDF7,#FFF1D6,warm-tint,brand-deep,#191815,#4A463E,170,0.85,brand-deep,tint,base,"radial-gradient(rgba(25,24,21,0.09) 1.5px, transparent 1.5px)"
+luxury-atelier,#6B5B4D,#FAF8F5,#EFECE6,warm-tint,charcoal-deep,#1C1917,#575049,30,0.18,dark,base,alt,"linear-gradient(180deg, rgba(28,25,23,0.03), transparent 40%)"
+clinical-trust-lab,#0E7490,#FFFFFF,#F0F7FA,cool-tint,brand-deep,#11212B,#465D6B,150,0.16,tint,dark,base,"radial-gradient(rgba(14,116,144,0.09) 1px, transparent 1px)"
+retro-craft-heritage,#8C4A27,#FBF7F0,#F1E8DA,warm-tint,brand-deep,#241B14,#5C4D40,160,0.28,tint,dark,base,"repeating-linear-gradient(0deg, rgba(36,27,20,0.025) 0 1px, transparent 1px 28px)"
+bento-feature-showcase,#2D6A4F,#FFFFFF,#F3F6F4,neutral-tint,brand-deep,#141A17,#4B5852,175,0.14,alt,dark,base,"radial-gradient(circle at 90% 10%, rgba(45,106,79,0.08), transparent 45%)"
+dark-pro-flagship,#2B6CB0,#FFFFFF,#F2F4F8,cool-tint,obsidian-deep,#111419,#4B5563,185,0.18,dark,dark,base,"radial-gradient(ellipse at 50% 0%, rgba(255,255,255,0.09), transparent 60%)"
